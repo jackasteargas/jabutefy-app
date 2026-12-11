@@ -157,12 +157,14 @@ export function FeedMediaCarousel({
   onOpenLightbox,
   onOpenVideo,
   onDoubleTapHeart,
+  onVideoRealView,
   videoStateRef,
 }: {
   media: MediaSlideItem[];
   onOpenLightbox: (startIndex: number) => void;
   onOpenVideo?: (item: MediaSlideItem) => void;
   onDoubleTapHeart: () => void;
+  onVideoRealView?: () => void;
   videoStateRef?: React.MutableRefObject<{ currentTime: number; paused: boolean; muted: boolean }>;
 }) {
   const [activeIdx, setActiveIdx] = useState(0);
@@ -203,6 +205,7 @@ export function FeedMediaCarousel({
             poster={item.thumbnailUrl || undefined}
             accent="blue"
             videoStateRef={videoStateRef}
+            onRealView={onVideoRealView}
             onClickVideo={onOpenVideo ? () => onOpenVideo(item) : undefined}
             className="max-h-[560px]"
             videoClassName="max-h-[560px] object-contain"
@@ -280,6 +283,7 @@ export function FeedMediaCarousel({
                 poster={m.thumbnailUrl || undefined}
                 accent="blue"
                 videoStateRef={videoStateRef}
+                onRealView={onVideoRealView}
                 onClickVideo={onOpenVideo ? () => onOpenVideo(m) : undefined}
                 className="h-full w-full"
                 videoClassName="h-full w-full object-contain"
@@ -593,14 +597,17 @@ export function MediaLightboxModal({
             <div className="flex items-center gap-6">
               <button
                 type="button"
-                disabled={!currentUser}
                 onClick={() => {
+                  if (!currentUser) {
+                    useAppStore.getState().openAuthModal('Sign in to react to posts');
+                    return;
+                  }
                   if (!localReaction) setLikeBurstKey((k) => k + 1);
                   onToggleLove();
                 }}
                 aria-label={localReaction ? 'Unlike post' : 'Like post'}
                 title={localTotal > 0 ? `${formatCompactCount(localTotal)} likes` : 'Like'}
-                className={`inline-flex items-center justify-center transition-transform active:scale-90 ${
+                className={`inline-flex items-center justify-center gap-1.5 transition-transform active:scale-90 ${
                   localReaction ? 'text-[#F33E58]' : 'text-white'
                 }`}
               >
@@ -609,6 +616,11 @@ export function MediaLightboxModal({
                   burstKey={likeBurstKey}
                   className="h-[23px] w-[23px]"
                 />
+                {localTotal > 0 && (
+                  <span className="text-[13px] font-semibold font-mono-tabular">
+                    {formatCompactCount(localTotal)}
+                  </span>
+                )}
               </button>
 
               <button
@@ -623,8 +635,13 @@ export function MediaLightboxModal({
 
               <button
                 type="button"
-                disabled={!currentUser}
-                onClick={onOpenShare}
+                onClick={() => {
+                  if (!currentUser) {
+                    useAppStore.getState().openAuthModal('Sign in to share posts');
+                    return;
+                  }
+                  onOpenShare();
+                }}
                 aria-label="Share post"
                 title="Share"
                 className="inline-flex items-center justify-center text-white transition-transform active:scale-90"
@@ -635,8 +652,13 @@ export function MediaLightboxModal({
 
             <button
               type="button"
-              disabled={!currentUser}
-              onClick={onToggleSave}
+              onClick={() => {
+                if (!currentUser) {
+                  useAppStore.getState().openAuthModal('Sign in to save posts');
+                  return;
+                }
+                onToggleSave();
+              }}
               aria-label={localSaved ? 'Remove bookmark' : 'Save post'}
               title={localSaved ? 'Saved' : 'Save'}
               className="text-white transition-transform active:scale-90"

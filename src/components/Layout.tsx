@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { signOut } from 'firebase/auth';
+import { supabase } from '../lib/supabase';
 import {
   Bell,
   Bookmark,
@@ -25,7 +25,6 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { auth } from '../lib/firebase';
 import { apiFetch } from '../lib/api';
 import { resolveNotificationRoute } from '../lib/notificationRoute';
 import { prefetchRoute } from '../lib/routePrefetch';
@@ -50,13 +49,15 @@ export function MobileMenuView() {
   const darkMode = useAppStore((s) => s.darkMode);
   const toggleDarkMode = useAppStore((s) => s.toggleDarkMode);
   const navigate = useAppStore((s) => s.navigate);
+  const openAuthModal = useAppStore((s) => s.openAuthModal);
   const signOutState = useAppStore((s) => s.signOutState);
   const queryClient = useQueryClient();
 
-  const isAdmin = user?.role === 'admin' || user?.role === 'moderator';
+  const isAdmin =
+    user?.role === 'super_admin' || user?.role === 'admin' || user?.role === 'moderator';
 
   const handleSignOut = async () => {
-    await signOut(auth).catch(() => {});
+    await supabase?.auth.signOut().catch(() => {});
     signOutState();
     queryClient.clear();
   };
@@ -244,14 +245,24 @@ export function MobileMenuView() {
           </span>
         </button>
 
-        <button
-          type="button"
-          onClick={handleSignOut}
-          className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-[#E4E6EB] py-2.5 text-[15px] font-semibold text-[#050505] transition-colors hover:bg-[#D8DADF] dark:bg-[#3A3B3C] dark:text-[#E4E6EB] dark:hover:bg-[#4E4F50]"
-        >
-          <LogOut className="h-4 w-4" />
-          <span>Log out</span>
-        </button>
+        {user ? (
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-[#E4E6EB] py-2.5 text-[15px] font-semibold text-[#050505] transition-colors hover:bg-[#D8DADF] dark:bg-[#3A3B3C] dark:text-[#E4E6EB] dark:hover:bg-[#4E4F50]"
+          >
+            <LogOut className="h-4 w-4" />
+            <span>Log out</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => openAuthModal('Sign in to continue')}
+            className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-[#0866FF] py-2.5 text-[15px] font-semibold text-white transition-colors hover:bg-[#075CE6]"
+          >
+            <span>Sign in</span>
+          </button>
+        )}
       </div>
     </div>
   );
@@ -371,6 +382,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const navigate = useAppStore((s) => s.navigate);
   const triggerHomeTap = useAppStore((s) => s.triggerHomeTap);
   const openCreate = useAppStore((s) => s.openCreate);
+  const openAuthModal = useAppStore((s) => s.openAuthModal);
   const toggleMobileMenu = useAppStore((s) => s.toggleMobileMenu);
   const signOutState = useAppStore((s) => s.signOutState);
   const queryClient = useQueryClient();
@@ -514,7 +526,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   });
 
   const handleSignOut = async () => {
-    await signOut(auth).catch(() => {});
+    await supabase?.auth.signOut().catch(() => {});
     signOutState();
     queryClient.clear();
   };
@@ -554,7 +566,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
   ];
 
   const visibleLeft = seeMore ? leftItems : leftItems.slice(0, 6);
-  const isAdmin = user?.role === 'admin' || user?.role === 'moderator';
+  const isAdmin =
+    user?.role === 'super_admin' || user?.role === 'admin' || user?.role === 'moderator';
 
   const submitSearch = (qStr: string) => {
     const trimmed = qStr.trim();
@@ -1128,6 +1141,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 type="button"
                 aria-label="Notifications"
                 onClick={() => {
+                  if (!user) {
+                    openAuthModal('Sign in to view your notifications');
+                    return;
+                  }
                   setNotifOpen((v) => !v);
                   setMenuOpen(false);
                   setAccountOpen(false);
@@ -1210,7 +1227,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
               )}
             </div>
 
-            {user && (
+            {user ? (
               <div className="relative">
                 <button
                   type="button"
@@ -1303,6 +1320,14 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   </div>
                 )}
               </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => openAuthModal('Sign in to continue')}
+                className="ml-1 rounded-full bg-[#0866FF] px-4 py-2 text-[14px] font-semibold text-white transition-colors hover:bg-[#075CE6]"
+              >
+                Sign in
+              </button>
             )}
           </div>
         </div>

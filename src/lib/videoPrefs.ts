@@ -1,3 +1,6 @@
+import { apiFetch } from './api';
+import { useAppStore } from '../store/useAppStore';
+
 export type PlaybackSpeed = 0.25 | 0.5 | 0.75 | 1 | 1.25 | 1.5 | 1.75 | 2;
 
 export const PLAYBACK_SPEEDS: PlaybackSpeed[] = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -87,6 +90,21 @@ export function saveVideoPrefs(next: VideoPlaybackPrefs): void {
     window.localStorage.setItem(PREFS_KEY, JSON.stringify(next));
   } catch {
     // Ignore private mode storage errors
+  }
+  if (useAppStore.getState().user) {
+    void apiFetch('/api/auth/preferences', {
+      method: 'PATCH',
+      body: JSON.stringify({
+        playbackSpeed: String(next.speed),
+        preferredQuality: next.preferredQuality,
+        autoplay: next.autoplay,
+        ambientMode: next.ambientMode,
+        subtitlesEnabled: next.subtitlesEnabled,
+        subtitleLang: next.subtitleLang,
+        volume: String(next.volume),
+        muted: next.muted,
+      }),
+    }).catch(() => {});
   }
 }
 

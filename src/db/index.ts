@@ -68,18 +68,35 @@ function attachQueryRetry(pool: Pool) {
 
 export const createPool = () => {
   if (!global._postgresPool) {
-    const newPool = new Pool({
-      host: process.env.SQL_HOST,
-      user: process.env.SQL_USER,
-      password: process.env.SQL_PASSWORD,
-      database: process.env.SQL_DB_NAME,
-      max: 10,
-      idleTimeoutMillis: 20_000,
-      connectionTimeoutMillis: 25_000,
-      allowExitOnIdle: true,
-      keepAlive: true,
-      keepAliveInitialDelayMillis: 10_000,
-    });
+    const connectionString = (process.env.DATABASE_URL || '').trim();
+    const isRemote =
+      connectionString.includes('supabase.co') ||
+      connectionString.includes('supabase.com') ||
+      connectionString.includes('sslmode=require');
+
+    const newPool = connectionString
+      ? new Pool({
+          connectionString,
+          ssl: isRemote ? { rejectUnauthorized: false } : undefined,
+          max: 10,
+          idleTimeoutMillis: 20_000,
+          connectionTimeoutMillis: 25_000,
+          allowExitOnIdle: true,
+          keepAlive: true,
+          keepAliveInitialDelayMillis: 10_000,
+        })
+      : new Pool({
+          host: process.env.SQL_HOST,
+          user: process.env.SQL_USER,
+          password: process.env.SQL_PASSWORD,
+          database: process.env.SQL_DB_NAME,
+          max: 10,
+          idleTimeoutMillis: 20_000,
+          connectionTimeoutMillis: 25_000,
+          allowExitOnIdle: true,
+          keepAlive: true,
+          keepAliveInitialDelayMillis: 10_000,
+        });
 
     newPool.on('error', (err) => {
       // Cloud SQL scale-to-zero & network proxies close idle TCP sockets; pg.Pool automatically

@@ -248,6 +248,8 @@ export const posts = pgTable(
     location: text('location').notNull().default(''),
     audience: text('audience').notNull().default('public'), // public | friends | only_me
     viewCount: integer('view_count').notNull().default(0),
+    moderationStatus: text('moderation_status').notNull().default('approved'), // approved | flagged | hidden | removed
+    moderationReason: text('moderation_reason').notNull().default(''),
     isDeleted: boolean('is_deleted').notNull().default(false),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
@@ -310,6 +312,8 @@ export const comments = pgTable(
       .notNull(),
     parentId: integer('parent_id'),
     content: text('content').notNull(),
+    moderationStatus: text('moderation_status').notNull().default('approved'), // approved | flagged | hidden | removed
+    moderationReason: text('moderation_reason').notNull().default(''),
     isDeleted: boolean('is_deleted').notNull().default(false),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
@@ -664,5 +668,102 @@ export const videoDownloads = pgTable(
   (table) => [
     uniqueIndex('video_downloads_unique').on(table.userId, table.postId),
     index('video_downloads_user_status_idx').on(table.userId, table.status),
+  ]
+);
+
+export const postDrafts = pgTable(
+  'post_drafts',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    mode: text('mode').notNull().default('post'), // post | video | reel
+    title: text('title').notNull().default(''),
+    content: text('content').notNull().default(''),
+    audience: text('audience').notNull().default('friends'),
+    location: text('location').notNull().default(''),
+    feeling: text('feeling').notNull().default(''),
+    linkUrl: text('link_url').notNull().default(''),
+    mediaJson: text('media_json').notNull().default('[]'),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('post_drafts_user_mode_unique').on(table.userId, table.mode)]
+);
+
+export const userPreferences = pgTable('user_preferences', {
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .primaryKey(),
+  darkMode: boolean('dark_mode').notNull().default(false),
+  playbackSpeed: text('playback_speed').notNull().default('1'),
+  preferredQuality: text('preferred_quality').notNull().default('auto'),
+  autoplay: boolean('autoplay').notNull().default(true),
+  ambientMode: boolean('ambient_mode').notNull().default(true),
+  subtitlesEnabled: boolean('subtitles_enabled').notNull().default(false),
+  subtitleLang: text('subtitle_lang').notNull().default(''),
+  volume: text('volume').notNull().default('1'),
+  muted: boolean('muted').notNull().default(false),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const adminPermissions = pgTable(
+  'admin_permissions',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull()
+      .unique(),
+    roleLabel: text('role_label').notNull().default('Moderator'),
+    permissionsJson: text('permissions_json').notNull().default('[]'),
+    grantedById: integer('granted_by_id').references(() => users.id, { onDelete: 'set null' }),
+    notes: text('notes').notNull().default(''),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('admin_permissions_user_idx').on(table.userId)]
+);
+
+export const contentFilterRules = pgTable(
+  'content_filter_rules',
+  {
+    id: serial('id').primaryKey(),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    enabled: boolean('enabled').notNull().default(true),
+    targetTypesJson: text('target_types_json').notNull().default('["post","video","reel","comment"]'),
+    ruleType: text('rule_type').notNull().default('keyword'), // keyword | regex | domain_link | spam_velocity | media_policy | ai_safety
+    pattern: text('pattern').notNull().default(''),
+    action: text('action').notNull().default('flag_for_review'), // flag_for_review | auto_hide | auto_delete | block_upload
+    severity: text('severity').notNull().default('medium'), // low | medium | high | critical
+    hitCount: integer('hit_count').notNull().default(0),
+    lastTriggeredAt: timestamp('last_triggered_at'),
+    createdById: integer('created_by_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('content_filter_rules_enabled_idx').on(table.enabled)]
+);
+
+export const moderationQueue = pgTable(
+  'moderation_queue',
+  {
+    id: serial('id').primaryKey(),
+    targetType: text('target_type').notNull(), // post | video | reel | comment | media
+    targetId: integer('target_id').notNull(),
+    authorId: integer('author_id').references(() => users.id, { onDelete: 'cascade' }),
+    ruleId: integer('rule_id').references(() => contentFilterRules.id, { onDelete: 'set null' }),
+    reason: text('reason').notNull().default(''),
+    matchedSnippet: text('matched_snippet').notNull().default(''),
+    severity: text('severity').notNull().default('medium'),
+    status: text('status').notNull().default('pending'), // pending | approved | removed
+    reviewedById: integer('reviewed_by_id').references(() => users.id, { onDelete: 'set null' }),
+    reviewedAt: timestamp('reviewed_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('moderation_queue_status_idx').on(table.status, table.createdAt),
+    index('moderation_queue_target_idx').on(table.targetType, table.targetId),
   ]
 );

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useAppStore } from '../../store/useAppStore';
 import {
   Heart,
   MessageCircle,
@@ -251,32 +252,39 @@ export function CommentThread({
 
           {/* Clean, orderly Twitter action row */}
           <div className="mt-1.5 flex items-center gap-5 text-[12px] text-[#536471] dark:text-[#71767B]">
-            {currentUser && (
-              <button
-                type="button"
-                onClick={() => {
-                  setReplyTo(comment);
-                  if (inputId) {
-                    setTimeout(() => document.getElementById(inputId)?.focus(), 30);
-                  }
-                }}
-                aria-label={`Reply to ${comment.author.fullName}`}
-                className="group inline-flex items-center gap-1.5 transition-colors hover:text-[#1D9BF0]"
-              >
-                <MessageCircle className="h-[15px] w-[15px] stroke-[1.75]" />
-                {replyCount > 0 && (
-                  <span className="font-mono-tabular text-[11.5px]">
-                    {formatCompactCount(replyCount)}
-                  </span>
-                )}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (!currentUser) {
+                  useAppStore.getState().openAuthModal('Sign in to reply to comments');
+                  return;
+                }
+                setReplyTo(comment);
+                if (inputId) {
+                  setTimeout(() => document.getElementById(inputId)?.focus(), 30);
+                }
+              }}
+              aria-label={`Reply to ${comment.author.fullName}`}
+              className="group inline-flex items-center gap-1.5 transition-colors hover:text-[#1D9BF0]"
+            >
+              <MessageCircle className="h-[15px] w-[15px] stroke-[1.75]" />
+              {replyCount > 0 && (
+                <span className="font-mono-tabular text-[11.5px]">
+                  {formatCompactCount(replyCount)}
+                </span>
+              )}
+            </button>
 
             {onReactComment && (
               <button
                 type="button"
-                disabled={!currentUser}
-                onClick={() => onReactComment(comment.id)}
+                onClick={() => {
+                  if (!currentUser) {
+                    useAppStore.getState().openAuthModal('Sign in to like comments');
+                    return;
+                  }
+                  onReactComment(comment.id);
+                }}
                 aria-label={comment.myReaction ? 'Unlike reply' : 'Like reply'}
                 className={`inline-flex items-center gap-1.5 transition-colors ${
                   comment.myReaction
@@ -362,6 +370,15 @@ export function CommentThread({
       )}
 
       {/* Clean Twitter Reply Composer */}
+      {showComposer && !currentUser && (
+        <button
+          type="button"
+          onClick={() => useAppStore.getState().openAuthModal('Sign in to comment on posts')}
+          className="mt-3 flex w-full items-center gap-2.5 rounded-full border border-[#CED0D4] bg-[#F0F2F5] px-3.5 py-2 text-left text-[13.5px] text-[#65676B] transition-colors hover:bg-[#E4E6EB] dark:border-[#3E4042] dark:bg-[#3A3B3C] dark:text-[#B0B3B8] dark:hover:bg-[#4E4F50]"
+        >
+          <span>Write a comment... Sign in to continue</span>
+        </button>
+      )}
       {showComposer && currentUser && (
         <form
           onSubmit={handleSubmit}

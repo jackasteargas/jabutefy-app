@@ -142,6 +142,7 @@ export function AutoPlayVideo({
   loop = true,
   onClickVideo,
   onMetadataRatio,
+  onRealView,
   videoStateRef,
 }: {
   src: string;
@@ -155,6 +156,7 @@ export function AutoPlayVideo({
   loop?: boolean;
   onClickVideo?: () => void;
   onMetadataRatio?: (ratio: number) => void;
+  onRealView?: () => void;
   videoStateRef?: React.MutableRefObject<{ currentTime: number; paused: boolean; muted: boolean }>;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -163,6 +165,11 @@ export function AutoPlayVideo({
   const durationLabelRef = useRef<HTMLSpanElement>(null);
   const bufferTimerRef = useRef<number | null>(null);
   const lastSecRef = useRef(-1);
+  const realViewFiredRef = useRef(false);
+  const playedMsRef = useRef(0);
+  const lastFrameTimeRef = useRef<number | null>(null);
+  const onRealViewRef = useRef(onRealView);
+  onRealViewRef.current = onRealView;
   const slotIdRef = useRef<number>(0);
   if (slotIdRef.current === 0) {
     slotIdRef.current = nextSlotId++;
@@ -274,11 +281,27 @@ export function AutoPlayVideo({
 
   // Smooth 60fps GPU-composited progress bar loop (zero React re-renders!)
   useEffect(() => {
-    if (!isCenterActive || isPaused) return;
+    if (!isCenterActive || isPaused) {
+      lastFrameTimeRef.current = null;
+      return;
+    }
     let frame = 0;
     const tick = () => {
       const v = videoRef.current;
       if (v) {
+        if (!v.paused && !v.ended && !realViewFiredRef.current) {
+          const now = Date.now();
+          if (lastFrameTimeRef.current !== null) {
+            playedMsRef.current += Math.min(250, Math.max(0, now - lastFrameTimeRef.current));
+          }
+          lastFrameTimeRef.current = now;
+          if (playedMsRef.current >= 2000) {
+            realViewFiredRef.current = true;
+            onRealViewRef.current?.();
+          }
+        } else {
+          lastFrameTimeRef.current = null;
+        }
         if (videoStateRef) {
           videoStateRef.current = {
             currentTime: v.currentTime || 0,

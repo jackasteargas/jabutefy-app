@@ -1,7 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { onAuthStateChanged } from 'firebase/auth';
-import { auth } from './lib/firebase';
+import { supabase } from './lib/supabase';
 import { apiFetch } from './lib/api';
 import {
   loadAdminDashboardView,
@@ -19,7 +18,7 @@ import {
 } from './lib/routePrefetch';
 import { useAppStore, type SelfUser } from './store/useAppStore';
 import { useWebSocket } from './hooks/useWebSocket';
-import { AuthGate, KithLogo, KithWordmark } from './components/AuthGate';
+import { AuthModal, KithLogo, KithWordmark } from './components/AuthGate';
 import { Layout, MobileMenuView, MobileNotificationsView } from './components/Layout';
 import { FeedView } from './components/FeedView';
 import { RouteFallback } from './components/ui/Primitives';
@@ -71,22 +70,49 @@ function AuthenticatedShell() {
   });
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (fbUser) => {
-      if (fbUser) {
-        try {
-          const idToken = await fbUser.getIdToken();
-          const data = await apiFetch<{ user: SelfUser }>('/api/auth/firebase-sync', {
-            method: 'POST',
-            tokenOverride: idToken,
-          });
-          setSession(idToken, data.user);
-        } catch {
-          // Keep current state if sync fails
-        }
-      }
+    if (!supabase) {
       setAuthReady(true);
+      return;
+    }
+
+    let active = true;
+    const syncSession = async (accessToken: string | undefined) => {
+      if (!accessToken) return;
+      try {
+        const data = await apiFetch<{ user: SelfUser }>('/api/auth/supabase-sync', {
+          method: 'POST',
+          tokenOverride: accessToken,
+        });
+        if (active) {
+          setSession(accessToken, data.user);
+        }
+      } catch {
+        // Keep current state if sync fails
+      }
+    };
+
+    supabase.auth
+      .getSession()
+      .then(async ({ data }) => {
+        await syncSession(data.session?.access_token);
+      })
+      .finally(() => {
+        if (active) setAuthReady(true);
+      });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.access_token) {
+        void syncSession(session.access_token);
+      }
+      if (active) setAuthReady(true);
     });
-    return () => unsub();
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
   }, [setSession, setAuthReady]);
 
   if (!authReady) {
@@ -106,10 +132,6 @@ function AuthenticatedShell() {
     );
   }
 
-  if (!user) {
-    return <AuthGate />;
-  }
-
   const fallbackVariant =
     activeNav === 'video'
       ? 'dark'
@@ -127,6 +149,17 @@ function AuthenticatedShell() {
             ? 'list'
             : 'feed';
 
+  if (activeNav === 'admin') {
+    return (
+      <>
+        <Suspense fallback={<RouteFallback variant={fallbackVariant} />}>
+          <AdminDashboardView />
+        </Suspense>
+        <AuthModal />
+      </>
+    );
+  }
+
   return (
     <Layout>
       {activeNav === 'home' && <FeedView mode="home" />}
@@ -138,7 +171,7 @@ function AuthenticatedShell() {
         {activeNav === 'video' && <ReelsView />}
         {activeNav === 'friends' && <FriendsView />}
         {activeNav === 'profile' && (
-          <ProfileView username={profileUsername || user.username} />
+          <ProfileView username={profileUsername || user?.username || ''} />
         )}
         {activeNav === 'messages' && (
           <MessagingView typingUsers={typingUsers} sendTyping={sendTyping} />
@@ -150,8 +183,8 @@ function AuthenticatedShell() {
         {activeNav === 'settings' && <SettingsView />}
         {activeNav === 'downloads' && <DownloadsView />}
         {activeNav === 'create' && <CreateView />}
-        {activeNav === 'admin' && <AdminDashboardView />}
       </Suspense>
+      <AuthModal />
     </Layout>
   );
 }

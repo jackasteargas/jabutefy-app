@@ -75,6 +75,7 @@ export function SmoothVideoPlayer({
   onEnded,
   onProgressTick,
   onAutoplayChange,
+  onRealView,
   className = '',
 }: {
   src: string;
@@ -94,6 +95,7 @@ export function SmoothVideoPlayer({
   onEnded?: (autoplayEnabled: boolean) => void;
   onProgressTick?: (currentTime: number, duration: number, completed?: boolean) => void;
   onAutoplayChange?: (enabled: boolean) => void;
+  onRealView?: () => void;
   className?: string;
 }) {
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -120,6 +122,9 @@ export function SmoothVideoPlayer({
   const scrubbingRef = useRef(false);
   const lastRenderedSecRef = useRef(-1);
   const lastProgressReportRef = useRef(0);
+  const realViewFiredRef = useRef(false);
+  const playedMsRef = useRef(0);
+  const lastTickMsRef = useRef<number | null>(null);
 
   const [prefs, setPrefs] = useState<VideoPlaybackPrefs>(() => loadVideoPrefs());
   const updatePrefs = useCallback(
@@ -711,10 +716,16 @@ export function SmoothVideoPlayer({
           poster={poster}
           playsInline
           preload="auto"
-          crossOrigin={resolvedSrc.startsWith('blob:') ? undefined : 'anonymous'}
+          crossOrigin={
+            resolvedSrc.startsWith('/') ||
+            (typeof window !== 'undefined' && resolvedSrc.startsWith(window.location.origin))
+              ? 'anonymous'
+              : undefined
+          }
           onPlay={() => {
             setIsPlaying(true);
             setPlaybackError(null);
+            lastTickMsRef.current = Date.now();
             scheduleHideControls(450);
           }}
           onPlaying={() => {
@@ -722,9 +733,25 @@ export function SmoothVideoPlayer({
             setBuffering(false);
             setPlaybackError(null);
             setIsPlaying(true);
+            lastTickMsRef.current = Date.now();
             scheduleHideControls(450);
           }}
+          onTimeUpdate={() => {
+            const v = videoRef.current;
+            if (!v || v.paused || v.ended || realViewFiredRef.current) return;
+            const now = Date.now();
+            if (lastTickMsRef.current !== null) {
+              const delta = Math.min(1000, Math.max(0, now - lastTickMsRef.current));
+              playedMsRef.current += delta;
+            }
+            lastTickMsRef.current = now;
+            if (playedMsRef.current >= 2000) {
+              realViewFiredRef.current = true;
+              onRealView?.();
+            }
+          }}
           onPause={() => {
+            lastTickMsRef.current = null;
             setIsPlaying(false);
             setControlsVisible(true);
             if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);

@@ -10,6 +10,7 @@ import {
   groups,
   hiddenPosts,
   mediaAssets,
+  postDrafts,
   postMedia,
   postReactions,
   posts,
@@ -29,7 +30,12 @@ import {
   sanitizeUserPublic,
 } from '../privacy.ts';
 import { createNotification, hydratePosts, isSafeMediaOrHttpUrl } from '../helpers.ts';
-import { getOnlineUserIds } from '../ws.ts';
+import { broadcastAll, broadcastToAdmins, getOnlineUserIds } from '../ws.ts';
+import {
+  classifyPostTargetType,
+  evaluateContentFilters,
+  recordModerationHits,
+} from '../moderation.ts';
 
 export function registerSocialRoutes(app: Express) {
   // ---------------- USERS & PROFILES ----------------
@@ -523,7 +529,13 @@ export function registerSocialRoutes(app: Express) {
       const candidatePosts = await db
         .select()
         .from(posts)
-        .where(eq(posts.isDeleted, false))
+        .where(
+          and(
+            eq(posts.isDeleted, false),
+            ne(posts.moderationStatus, 'hidden'),
+            ne(posts.moderationStatus, 'removed')
+          )
+        )
         .orderBy(desc(posts.createdAt))
         .limit(120);
 
@@ -856,6 +868,29 @@ export function registerSocialRoutes(app: Express) {
       else if (data.media.length === 1) postType = 'image';
       else if (data.linkUrl.trim()) postType = 'link';
 
+      const filterTargetType = classifyPostTargetType(postType, data.media);
+      const evaluation = await evaluateContentFilters({
+        targetType: filterTargetType,
+        content: data.content.trim(),
+        linkUrl: data.linkUrl.trim(),
+        linkTitle: data.linkTitle.trim(),
+        media: data.media,
+        authorId: me.id,
+      });
+
+      if (evaluation.decision === 'block_upload') {
+        broadcastToAdmins('admin:filter_triggered', {
+          targetType: filterTargetType,
+          targetId: 0,
+          decision: 'block_upload',
+          reason: evaluation.reason,
+          severity: evaluation.matchedRules[0]?.severity || 'high',
+        });
+        return res.status(403).json({
+          error: `Upload blocked by automated moderation: ${evaluation.reason}`,
+        });
+      }
+
       const [created] = await db
         .insert(posts)
         .values({
@@ -870,8 +905,27 @@ export function registerSocialRoutes(app: Express) {
           linkTitle: data.linkTitle.trim(),
           location: data.location.trim(),
           audience: data.audience,
+          moderationStatus: evaluation.moderationStatus,
+          moderationReason: evaluation.reason,
+          isDeleted: evaluation.decision === 'auto_delete',
         })
         .returning();
+
+      if (evaluation.matchedRules.length > 0) {
+        await recordModerationHits({
+          targetType: filterTargetType,
+          targetId: created.id,
+          authorId: me.id,
+          evaluation,
+        });
+      }
+
+      broadcastToAdmins('admin:content_created', {
+        id: created.id,
+        targetType: filterTargetType,
+        authorId: me.id,
+        moderationStatus: evaluation.moderationStatus,
+      });
 
       if (data.media.length > 0) {
         await db.insert(postMedia).values(
@@ -1034,6 +1088,7 @@ export function registerSocialRoutes(app: Express) {
         .where(and(eq(posts.id, postId), eq(posts.isDeleted, false)))
         .returning({ viewCount: posts.viewCount });
       if (!updated) return res.status(404).json({ error: 'Post not found' });
+      broadcastAll('post:view', { postId, viewCount: updated.viewCount });
       return res.json({ viewCount: updated.viewCount });
     } catch {
       return res.status(500).json({ error: 'Failed to record view' });
@@ -1221,6 +1276,25 @@ export function registerSocialRoutes(app: Express) {
         return res.status(403).json({ error: 'Author privacy restricts commenting on this post' });
       }
 
+      const commentEval = await evaluateContentFilters({
+        targetType: 'comment',
+        content: parsed.data.content.trim(),
+        authorId: me.id,
+      });
+
+      if (commentEval.decision === 'block_upload') {
+        broadcastToAdmins('admin:filter_triggered', {
+          targetType: 'comment',
+          targetId: 0,
+          decision: 'block_upload',
+          reason: commentEval.reason,
+          severity: commentEval.matchedRules[0]?.severity || 'high',
+        });
+        return res.status(403).json({
+          error: `Comment blocked by automated moderation: ${commentEval.reason}`,
+        });
+      }
+
       const [created] = await db
         .insert(comments)
         .values({
@@ -1228,8 +1302,27 @@ export function registerSocialRoutes(app: Express) {
           authorId: me.id,
           parentId: parsed.data.parentId ?? null,
           content: parsed.data.content.trim(),
+          moderationStatus: commentEval.moderationStatus,
+          moderationReason: commentEval.reason,
+          isDeleted: commentEval.decision === 'auto_delete',
         })
         .returning();
+
+      if (commentEval.matchedRules.length > 0) {
+        await recordModerationHits({
+          targetType: 'comment',
+          targetId: created.id,
+          authorId: me.id,
+          evaluation: commentEval,
+        });
+      }
+
+      broadcastToAdmins('admin:comment_created', {
+        id: created.id,
+        postId,
+        authorId: me.id,
+        moderationStatus: commentEval.moderationStatus,
+      });
 
       await createNotification({
         recipientId: post.authorId,
@@ -1526,6 +1619,80 @@ export function registerSocialRoutes(app: Express) {
       return res.json({ success: true });
     } catch {
       return res.status(500).json({ error: 'Failed to delete story' });
+    }
+  });
+
+  app.get('/api/drafts', requireAuth, async (req: AuthRequest, res: Response) => {
+    const me = req.currentUser!;
+    const mode =
+      req.query.mode === 'video' || req.query.mode === 'reel' ? String(req.query.mode) : 'post';
+    try {
+      const rows = await db
+        .select()
+        .from(postDrafts)
+        .where(and(eq(postDrafts.userId, me.id), eq(postDrafts.mode, mode)))
+        .limit(1);
+      return res.json({ draft: rows[0] || null });
+    } catch {
+      return res.status(500).json({ error: 'Failed to load draft' });
+    }
+  });
+
+  app.put('/api/drafts', requireAuth, async (req: AuthRequest, res: Response) => {
+    const me = req.currentUser!;
+    const schema = z.object({
+      mode: z.enum(['post', 'video', 'reel']).default('post'),
+      title: z.string().max(300).default(''),
+      content: z.string().max(10_000).default(''),
+      audience: z.string().max(30).default('friends'),
+      location: z.string().max(200).default(''),
+      feeling: z.string().max(120).default(''),
+      linkUrl: z.string().max(1000).default(''),
+      mediaJson: z.string().max(50_000).default('[]'),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid draft payload' });
+    }
+    try {
+      const [saved] = await db
+        .insert(postDrafts)
+        .values({
+          userId: me.id,
+          ...parsed.data,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: [postDrafts.userId, postDrafts.mode],
+          set: {
+            title: parsed.data.title,
+            content: parsed.data.content,
+            audience: parsed.data.audience,
+            location: parsed.data.location,
+            feeling: parsed.data.feeling,
+            linkUrl: parsed.data.linkUrl,
+            mediaJson: parsed.data.mediaJson,
+            updatedAt: new Date(),
+          },
+        })
+        .returning();
+      return res.json({ draft: saved });
+    } catch {
+      return res.status(500).json({ error: 'Failed to save draft' });
+    }
+  });
+
+  app.delete('/api/drafts', requireAuth, async (req: AuthRequest, res: Response) => {
+    const me = req.currentUser!;
+    const mode =
+      req.query.mode === 'video' || req.query.mode === 'reel' ? String(req.query.mode) : 'post';
+    try {
+      await db
+        .delete(postDrafts)
+        .where(and(eq(postDrafts.userId, me.id), eq(postDrafts.mode, mode)));
+      return res.json({ success: true });
+    } catch {
+      return res.status(500).json({ error: 'Failed to clear draft' });
     }
   });
 }

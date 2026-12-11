@@ -12,7 +12,7 @@ export const openApiSpec = {
       BearerAuth: {
         type: 'http',
         scheme: 'bearer',
-        bearerFormat: 'JWT / Firebase ID Token',
+        bearerFormat: 'JWT / Supabase Access Token',
       },
     },
   },
@@ -20,7 +20,7 @@ export const openApiSpec = {
     '/health': { get: { summary: 'Health check', responses: { '200': { description: 'OK' } } } },
     '/auth/register': { post: { summary: 'Register new user account' } },
     '/auth/login': { post: { summary: 'Sign in with email or username and password' } },
-    '/auth/firebase-sync': { post: { summary: 'Sync Firebase Google Sign-In session' } },
+    '/auth/supabase-sync': { post: { summary: 'Sync Supabase Auth session' } },
     '/auth/me': {
       get: { summary: 'Get authenticated profile & settings' },
       patch: { summary: 'Update profile & privacy settings' },

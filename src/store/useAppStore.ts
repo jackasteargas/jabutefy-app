@@ -17,6 +17,9 @@ export interface SelfUser {
   education: string;
   website: string;
   role: string;
+  isMainAdmin?: boolean;
+  permissions?: string[];
+  roleLabel?: string;
   status: string;
   emailVerified: boolean;
   privacyPosts: 'public' | 'friends' | 'only_me';
@@ -112,6 +115,8 @@ interface AppState {
   token: string | null;
   user: SelfUser | null;
   authReady: boolean;
+  authModalOpen: boolean;
+  authPromptReason: string | null;
   darkMode: boolean;
   activeNav: NavSection;
   lastNavDirection: -1 | 0 | 1;
@@ -134,12 +139,15 @@ interface AppState {
   pendingPostId: number | null;
   pendingPostOpenComments: boolean;
   toasts: LiveToast[];
+  adminEvents: Array<{ id: string; event: string; summary: string; severity: 'info' | 'warning' | 'danger'; createdAt: number }>;
   videoQueue: Array<{ postId: number; mediaId: number; mediaUrl: string; thumbnailUrl?: string; title: string; authorName: string; durationSec?: number }>;
   queueIndex: number;
 
   setSession: (token: string | null, user: SelfUser | null) => void;
   setUser: (user: SelfUser | null) => void;
   setAuthReady: (ready: boolean) => void;
+  openAuthModal: (reason?: string) => void;
+  closeAuthModal: () => void;
   toggleDarkMode: () => void;
   navigate: (nav: NavSection, opts?: NavigateOptions) => void;
   triggerHomeTap: () => void;
@@ -155,6 +163,7 @@ interface AppState {
   clearPendingPost: () => void;
   pushToast: (toast: Omit<LiveToast, 'id' | 'createdAt'>) => void;
   dismissToast: (id: string) => void;
+  pushAdminEvent: (ev: { event: string; summary: string; severity?: 'info' | 'warning' | 'danger' }) => void;
   setVideoQueue: (
     items: Array<{ postId: number; mediaId: number; mediaUrl: string; thumbnailUrl?: string; title: string; authorName: string; durationSec?: number }>,
     startIndex?: number
@@ -190,10 +199,24 @@ function computeNavDirection(from: NavSection, to: NavSection): -1 | 0 | 1 {
   return toIdx > fromIdx ? 1 : -1;
 }
 
+const AUTH_REQUIRED_REASONS: Partial<Record<NavSection, string>> = {
+  friends: 'Sign in to view and manage friends',
+  messages: 'Sign in to send and read messages',
+  saved: 'Sign in to view your saved posts',
+  memories: 'Sign in to view your memories',
+  notifications: 'Sign in to view your notifications',
+  settings: 'Sign in to manage account settings',
+  downloads: 'Sign in to access offline downloads',
+  create: 'Sign in to create posts, videos, or reels',
+  admin: 'Sign in to access the admin dashboard',
+};
+
 export const useAppStore = create<AppState>((set) => ({
   token: null,
   user: null,
   authReady: false,
+  authModalOpen: false,
+  authPromptReason: null,
   darkMode: false,
   activeNav: 'home',
   lastNavDirection: 0,
@@ -219,9 +242,25 @@ export const useAppStore = create<AppState>((set) => ({
   videoQueue: [],
   queueIndex: 0,
 
-  setSession: (token, user) => set({ token, user }),
+  setSession: (token, user) =>
+    set((state) => ({
+      token,
+      user,
+      authModalOpen: user ? false : state.authModalOpen,
+      authPromptReason: user ? null : state.authPromptReason,
+    })),
   setUser: (user) => set({ user }),
   setAuthReady: (authReady) => set({ authReady }),
+  openAuthModal: (reason) =>
+    set({
+      authModalOpen: true,
+      authPromptReason: reason || 'Sign in to continue',
+    }),
+  closeAuthModal: () =>
+    set({
+      authModalOpen: false,
+      authPromptReason: null,
+    }),
   toggleDarkMode: () =>
     set((state) => {
       const next = !state.darkMode;
@@ -231,65 +270,90 @@ export const useAppStore = create<AppState>((set) => ({
       return { darkMode: next };
     }),
   navigate: (activeNav, opts) =>
-    set((state) => ({
-      activeNav,
-      lastNavDirection: computeNavDirection(state.activeNav, activeNav),
-      prevNonMenuRoute:
-        activeNav === 'menu'
-          ? state.activeNav !== 'menu'
-            ? captureRoute(state)
-            : state.prevNonMenuRoute
-          : state.prevNonMenuRoute,
-      prevCreateRoute:
-        activeNav === 'create'
-          ? state.activeNav !== 'create'
-            ? captureRoute(state)
-            : state.prevCreateRoute
-          : state.prevCreateRoute,
-      createContext:
-        activeNav === 'create' && opts?.create
-          ? { mode: opts.create.mode ?? 'post', ...opts.create }
-          : state.createContext,
-      profileUsername: opts?.username ?? (activeNav === 'profile' ? state.profileUsername : null),
-      selectedGroupId: opts?.groupId ?? (activeNav === 'groups' ? state.selectedGroupId : null),
-      selectedPageId: opts?.pageId ?? (activeNav === 'pages' ? state.selectedPageId : null),
-      selectedEventId: opts?.eventId ?? (activeNav === 'events' ? state.selectedEventId : null),
-      selectedConversationId:
-        opts && 'conversationId' in opts
-          ? opts.conversationId ?? null
-          : activeNav === 'messages'
-            ? state.selectedConversationId
-            : null,
-      searchQuery: opts?.searchQuery ?? state.searchQuery,
-      pendingWatchPostId: opts?.watchPostId ?? state.pendingWatchPostId,
-      pendingWatchFormat:
-        opts?.watchPostId !== undefined ? opts.watchFormat ?? null : state.pendingWatchFormat,
-      pendingVideoTab: opts?.videoTab ?? state.pendingVideoTab,
-      isWatchPlayerOpen: activeNav === 'video' ? state.isWatchPlayerOpen : false,
-      pendingPostId: opts?.postId ?? (activeNav === 'home' ? state.pendingPostId : null),
-      pendingPostOpenComments:
-        opts?.postId !== undefined ? Boolean(opts.openComments) : state.pendingPostOpenComments,
-    })),
+    set((state) => {
+      if (!state.user) {
+        const navReason = AUTH_REQUIRED_REASONS[activeNav];
+        if (navReason) {
+          return {
+            authModalOpen: true,
+            authPromptReason: navReason,
+          };
+        }
+        if (activeNav === 'profile' && !opts?.username) {
+          return {
+            authModalOpen: true,
+            authPromptReason: 'Sign in to view your profile',
+          };
+        }
+      }
+      return {
+        activeNav,
+        lastNavDirection: computeNavDirection(state.activeNav, activeNav),
+        prevNonMenuRoute:
+          activeNav === 'menu'
+            ? state.activeNav !== 'menu'
+              ? captureRoute(state)
+              : state.prevNonMenuRoute
+            : state.prevNonMenuRoute,
+        prevCreateRoute:
+          activeNav === 'create'
+            ? state.activeNav !== 'create'
+              ? captureRoute(state)
+              : state.prevCreateRoute
+            : state.prevCreateRoute,
+        createContext:
+          activeNav === 'create' && opts?.create
+            ? { mode: opts.create.mode ?? 'post', ...opts.create }
+            : state.createContext,
+        profileUsername: opts?.username ?? (activeNav === 'profile' ? state.profileUsername : null),
+        selectedGroupId: opts?.groupId ?? (activeNav === 'groups' ? state.selectedGroupId : null),
+        selectedPageId: opts?.pageId ?? (activeNav === 'pages' ? state.selectedPageId : null),
+        selectedEventId: opts?.eventId ?? (activeNav === 'events' ? state.selectedEventId : null),
+        selectedConversationId:
+          opts && 'conversationId' in opts
+            ? opts.conversationId ?? null
+            : activeNav === 'messages'
+              ? state.selectedConversationId
+              : null,
+        searchQuery: opts?.searchQuery ?? state.searchQuery,
+        pendingWatchPostId: opts?.watchPostId ?? state.pendingWatchPostId,
+        pendingWatchFormat:
+          opts?.watchPostId !== undefined ? opts.watchFormat ?? null : state.pendingWatchFormat,
+        pendingVideoTab: opts?.videoTab ?? state.pendingVideoTab,
+        isWatchPlayerOpen: activeNav === 'video' ? state.isWatchPlayerOpen : false,
+        pendingPostId: opts?.postId ?? (activeNav === 'home' ? state.pendingPostId : null),
+        pendingPostOpenComments:
+          opts?.postId !== undefined ? Boolean(opts.openComments) : state.pendingPostOpenComments,
+      };
+    }),
   triggerHomeTap: () =>
     set((state) => ({
       homeTapNonce: state.homeTapNonce + 1,
     })),
   openCreate: (ctx) =>
-    set((state) => ({
-      prevCreateRoute: state.activeNav !== 'create' ? captureRoute(state) : state.prevCreateRoute,
-      createContext: {
-        mode: ctx?.mode ?? 'post',
-        groupId: ctx?.groupId,
-        pageId: ctx?.pageId,
-        eventId: ctx?.eventId,
-        contextLabel: ctx?.contextLabel,
-        presetSound: ctx?.presetSound,
-        initialPanel: ctx?.initialPanel ?? null,
-      },
-      activeNav: 'create',
-      lastNavDirection: 0,
-      isWatchPlayerOpen: false,
-    })),
+    set((state) => {
+      if (!state.user) {
+        return {
+          authModalOpen: true,
+          authPromptReason: 'Sign in to create posts, videos, or reels',
+        };
+      }
+      return {
+        prevCreateRoute: state.activeNav !== 'create' ? captureRoute(state) : state.prevCreateRoute,
+        createContext: {
+          mode: ctx?.mode ?? 'post',
+          groupId: ctx?.groupId,
+          pageId: ctx?.pageId,
+          eventId: ctx?.eventId,
+          contextLabel: ctx?.contextLabel,
+          presetSound: ctx?.presetSound,
+          initialPanel: ctx?.initialPanel ?? null,
+        },
+        activeNav: 'create',
+        lastNavDirection: 0,
+        isWatchPlayerOpen: false,
+      };
+    }),
   closeCreate: () =>
     set((state) => {
       const back = state.prevCreateRoute || { nav: 'home' as NavSection };
@@ -384,6 +448,20 @@ export const useAppStore = create<AppState>((set) => ({
       return { videoQueue: next, queueIndex: nextIdx };
     }),
   clearQueue: () => set({ videoQueue: [], queueIndex: 0 }),
+  adminEvents: [],
+  pushAdminEvent: (ev) =>
+    set((state) => ({
+      adminEvents: [
+        {
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          event: ev.event,
+          summary: ev.summary,
+          severity: ev.severity || 'info',
+          createdAt: Date.now(),
+        },
+        ...state.adminEvents,
+      ].slice(0, 40),
+    })),
   signOutState: () =>
     set({
       token: null,

@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { signOut } from 'firebase/auth';
-import { auth } from '../lib/firebase';
+import { supabase } from '../lib/supabase';
 import { apiFetch } from '../lib/api';
 import { useAppStore, type SelfUser } from '../store/useAppStore';
 import { Card, Modal } from './ui/Primitives';
@@ -64,7 +63,7 @@ export function SettingsView() {
   const deleteAccountMutation = useMutation({
     mutationFn: () => apiFetch('/api/auth/me', { method: 'DELETE' }),
     onSuccess: async () => {
-      await signOut(auth).catch(() => {});
+      await supabase?.auth.signOut().catch(() => {});
       signOutState();
     },
   });

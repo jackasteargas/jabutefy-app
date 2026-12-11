@@ -30,6 +30,7 @@ const STORY_COLORS = ['#0866FF', '#0F766E', '#B45309', '#4338CA', '#E41E3F', '#1
 
 export function StoriesStrip() {
   const user = useAppStore((s) => s.user);
+  const openAuthModal = useAppStore((s) => s.openAuthModal);
   const queryClient = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
@@ -122,36 +123,40 @@ export function StoriesStrip() {
     <>
       <div className="flex gap-2 overflow-x-auto no-scrollbar sm:pb-0.5">
         {/* Create a story split card — exact match for Screenshot 3 */}
-        {user && (
-          <button
-            type="button"
-            onClick={() => setCreateOpen(true)}
-            className="group relative flex h-[188px] w-[108px] shrink-0 flex-col overflow-hidden rounded-xl border border-[#DADDE1] bg-white text-center fb-card-shadow dark:border-[#3E4042] dark:bg-[#242526] sm:h-[200px] sm:w-[116px]"
-          >
-            <div className="h-[68%] w-full overflow-hidden bg-[#E4E6EB] dark:bg-[#3A3B3C]">
-              {user.avatarUrl ? (
-                <img
-                  src={user.avatarUrl}
-                  alt={user.fullName}
-                  referrerPolicy="no-referrer"
-                  className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
-                />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center bg-gradient-to-b from-[#0866FF] to-[#075CE6] text-2xl font-bold text-white">
-                  {user.firstName?.[0]?.toUpperCase() || 'K'}
-                </div>
-              )}
-            </div>
-            <div className="relative flex flex-1 flex-col items-center justify-end bg-white px-1.5 pb-2 dark:bg-[#242526]">
-              <span className="absolute -top-[18px] flex h-9 w-9 items-center justify-center rounded-full border-[3.5px] border-white bg-[#0866FF] text-white shadow-sm dark:border-[#242526]">
-                <Plus className="h-5 w-5 stroke-[2.8]" />
-              </span>
-              <span className="text-[12px] font-semibold leading-tight text-[#050505] dark:text-[#E4E6EB]">
-                Create a story
-              </span>
-            </div>
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => {
+            if (!user) {
+              openAuthModal('Sign in to create a story');
+              return;
+            }
+            setCreateOpen(true);
+          }}
+          className="group relative flex h-[188px] w-[108px] shrink-0 flex-col overflow-hidden rounded-xl border border-[#DADDE1] bg-white text-center fb-card-shadow dark:border-[#3E4042] dark:bg-[#242526] sm:h-[200px] sm:w-[116px]"
+        >
+          <div className="h-[68%] w-full overflow-hidden bg-[#E4E6EB] dark:bg-[#3A3B3C]">
+            {user?.avatarUrl ? (
+              <img
+                src={user.avatarUrl}
+                alt={user.fullName}
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center bg-gradient-to-b from-[#0866FF] to-[#075CE6] text-2xl font-bold text-white">
+                {user?.firstName?.[0]?.toUpperCase() || '+'}
+              </div>
+            )}
+          </div>
+          <div className="relative flex flex-1 flex-col items-center justify-end bg-white px-1.5 pb-2 dark:bg-[#242526]">
+            <span className="absolute -top-[18px] flex h-9 w-9 items-center justify-center rounded-full border-[3.5px] border-white bg-[#0866FF] text-white shadow-sm dark:border-[#242526]">
+              <Plus className="h-5 w-5 stroke-[2.8]" />
+            </span>
+            <span className="text-[12px] font-semibold leading-tight text-[#050505] dark:text-[#E4E6EB]">
+              Create a story
+            </span>
+          </div>
+        </button>
 
         {/* Active Stories */}
         {stories.map((story, idx) => (

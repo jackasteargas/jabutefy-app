@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { signInWithPopup } from 'firebase/auth';
+import { supabase } from '../lib/supabase';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Check, Loader2, X } from 'lucide-react';
-import { auth, googleAuthProvider } from '../lib/firebase';
 import { apiFetch } from '../lib/api';
 import { useAppStore, type SelfUser } from '../store/useAppStore';
 
@@ -63,7 +62,15 @@ export function KithWordmark({ className = '' }: { className?: string }) {
   );
 }
 
-export function AuthGate() {
+export function AuthGate({
+  isModal = false,
+  onClose,
+  promptReason,
+}: {
+  isModal?: boolean;
+  onClose?: () => void;
+  promptReason?: string | null;
+} = {}) {
   const setSession = useAppStore((s) => s.setSession);
   const [registerOpen, setRegisterOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -105,18 +112,21 @@ export function AuthGate() {
 
   const handleGoogleSignIn = async () => {
     setErrorMsg(null);
+    if (!supabase) {
+      setErrorMsg('Supabase is not configured yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.');
+      return;
+    }
     setGoogleBusy(true);
     try {
-      const cred = await signInWithPopup(auth, googleAuthProvider);
-      const idToken = await cred.user.getIdToken();
-      const data = await apiFetch<{ user: SelfUser }>('/api/auth/firebase-sync', {
-        method: 'POST',
-        tokenOverride: idToken,
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: window.location.origin,
+        },
       });
-      setSession(idToken, data.user);
+      if (error) throw error;
     } catch (err: any) {
       setErrorMsg(err?.message || 'Google sign-in could not be completed.');
-    } finally {
       setGoogleBusy(false);
     }
   };
@@ -155,9 +165,52 @@ export function AuthGate() {
     }
   };
 
+  useEffect(() => {
+    if (!isModal || !onClose) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isModal, onClose]);
+
   return (
-    <div className="min-h-screen bg-[#F0F2F5] dark:bg-[#18191A] flex flex-col justify-center px-4 py-10">
-      <div className="mx-auto w-full max-w-[980px]">
+    <div
+      onClick={
+        isModal
+          ? (e) => {
+              if (e.target === e.currentTarget && onClose) onClose();
+            }
+          : undefined
+      }
+      className={
+        isModal
+          ? 'fixed inset-0 z-[100] flex min-h-screen items-center justify-center overflow-y-auto bg-black/55 px-4 py-8 backdrop-blur-[2px]'
+          : 'min-h-screen bg-[#F0F2F5] dark:bg-[#18191A] flex flex-col justify-center px-4 py-10'
+      }
+    >
+      <div
+        className={
+          isModal
+            ? 'relative mx-auto w-full max-w-[920px] rounded-2xl bg-[#F0F2F5] p-6 shadow-2xl dark:border dark:border-[#3E4042] dark:bg-[#18191A] sm:p-8'
+            : 'mx-auto w-full max-w-[980px]'
+        }
+      >
+        {isModal && onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close sign in"
+            className="absolute right-3.5 top-3.5 flex h-9 w-9 items-center justify-center rounded-full bg-[#E4E6EB] text-[#050505] transition-colors hover:bg-[#D8DADF] dark:bg-[#3A3B3C] dark:text-[#E4E6EB] dark:hover:bg-[#4E4F50]"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        )}
+        {isModal && promptReason && (
+          <div className="mb-5 rounded-lg border border-[#0866FF]/25 bg-[#EBF5FF] px-4 py-2.5 pr-12 text-sm font-medium text-[#0866FF] dark:border-[#5AA7FF]/30 dark:bg-[#263951] dark:text-[#5AA7FF]">
+            {promptReason}
+          </div>
+        )}
         <div className="flex flex-col items-center justify-between gap-10 lg:flex-row lg:items-center lg:gap-12">
           {/* Left Classic Brand Showcase */}
           <div className="w-full max-w-[500px] text-center lg:text-left">
@@ -427,4 +480,14 @@ export function AuthGate() {
       )}
     </div>
   );
+}
+
+export function AuthModal() {
+  const authModalOpen = useAppStore((s) => s.authModalOpen);
+  const authPromptReason = useAppStore((s) => s.authPromptReason);
+  const closeAuthModal = useAppStore((s) => s.closeAuthModal);
+
+  if (!authModalOpen) return null;
+
+  return <AuthGate isModal onClose={closeAuthModal} promptReason={authPromptReason} />;
 }

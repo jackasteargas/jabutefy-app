@@ -1,352 +1,267 @@
 import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ChevronDown,
-  ChevronLeft,
+  Activity,
+  ArrowLeft,
+  Bot,
+  Crown,
+  FileText,
   Film,
-  Info,
-  Search,
+  Flag,
+  FolderKanban,
+  HardDrive,
+  Image as ImageIcon,
+  LayoutDashboard,
+  Menu,
+  MessageSquare,
+  Moon,
+  Radio,
+  Settings,
+  Shield,
+  ShieldCheck,
+  Sun,
   Trash2,
+  Users,
+  Video,
   X,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { useAppStore } from '../store/useAppStore';
 import { formatCompactCount, formatRelativeTime } from './ui/Primitives';
+import { AdminDataTable, type TableColumn } from './admin/AdminDataTable';
+import { AdminTeamManager } from './admin/AdminTeamManager';
+import { AdminAutoFilterPanel } from './admin/AdminAutoFilterPanel';
 
-type TopTab = 'home' | 'insights' | 'content' | 'engagement' | 'admin';
-
-type AdminTab =
+type AdminSection =
   | 'overview'
-  | 'users'
-  | 'posts'
+  | 'content'
   | 'comments'
-  | 'groups'
-  | 'pages'
-  | 'reports'
   | 'media'
-  | 'sponsored'
+  | 'filters'
+  | 'users'
+  | 'reports'
+  | 'team'
+  | 'communities'
   | 'settings'
   | 'audit';
 
-interface InsightsResponse {
-  days: number;
-  startDate: string;
-  endDate: string;
-  totalPostsAllTime: number;
-  currentPosts: number;
-  previousPosts: number;
-  currentViews: number;
-  previousViews: number;
-  viewsDeltaPct: number;
-  currentReactions: number;
-  previousReactions: number;
-  currentComments: number;
-  previousComments: number;
-  currentStoryViews: number;
-  previousStoryViews: number;
-  currentEngagement: number;
-  previousEngagement: number;
-  engagementDeltaPct: number;
-  approximateEarningsUsd: number;
-  series: Array<{
-    date: string;
-    reactions: number;
-    comments: number;
-    storyViews: number;
-    total: number;
-  }>;
-  recentPosts: Array<{
+interface AdminPostRow {
+  id: number;
+  authorId: number;
+  authorUsername: string;
+  authorName: string;
+  postType: string;
+  contentKind: 'post' | 'video' | 'reel';
+  content: string;
+  audience: string;
+  moderationStatus: string;
+  moderationReason: string;
+  viewCount: number;
+  createdAt: string;
+  media: Array<{
     id: number;
-    content: string;
-    postType: string;
-    createdAt: string;
-    reactionCount: number;
-    commentCount: number;
+    url: string;
+    thumbnailUrl: string;
+    mediaType: string;
+    caption: string;
+    durationSec: number;
   }>;
 }
 
-function formatDateRange(startIso?: string, endIso?: string, days = 28): string {
-  const end = endIso ? new Date(endIso) : new Date();
-  const start = startIso ? new Date(startIso) : new Date(end.getTime() - days * 86_400_000);
-  const fmt = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  return `${fmt(start)} - ${fmt(end)}`;
+interface AdminCommentRow {
+  id: number;
+  postId: number;
+  authorId: number;
+  authorUsername: string;
+  authorName: string;
+  content: string;
+  moderationStatus: string;
+  moderationReason: string;
+  createdAt: string;
 }
 
-function DeltaLine({ pct, days }: { pct: number; days: number }) {
-  const isUp = pct > 0;
-  const isDown = pct < 0;
-  return (
-    <p className="mt-1 flex items-center gap-1 text-[14px]">
-      <span
-        className={`font-semibold font-mono-tabular ${
-          isUp
-            ? 'text-[#1F7A33] dark:text-[#45BD62]'
-            : isDown
-              ? 'text-[#E41E3F]'
-              : 'text-[#65676B] dark:text-[#B0B3B8]'
-        }`}
-      >
-        {isUp ? `↑${pct}%` : isDown ? `↓${Math.abs(pct)}%` : '0%'}
-      </span>
-      <span className="text-[#65676B] dark:text-[#B0B3B8]">from previous {days} days</span>
-    </p>
-  );
+interface AdminUserRow {
+  id: number;
+  username: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  role: string;
+  status: string;
+  online: boolean;
+  emailVerified: boolean;
+  lastSeenAt: string;
+  createdAt: string;
 }
 
-function ComparisonBarRow({
-  label,
-  value,
-  maxValue,
-}: {
-  label: string;
-  value: number;
-  maxValue: number;
-}) {
-  const pct = maxValue > 0 ? Math.max(value > 0 ? 6 : 0, Math.round((value / maxValue) * 100)) : 0;
-  return (
-    <div className="space-y-1.5">
-      <p className="text-[14px] text-[#050505] dark:text-[#E4E6EB]">{label}</p>
-      <div className="flex items-center gap-4">
-        <div className="h-[10px] flex-1 overflow-hidden rounded-[4px] bg-[#F0F2F5] dark:bg-[#3A3B3C]">
-          <div
-            className="h-full rounded-[4px] bg-[#0866FF] transition-all duration-300"
-            style={{ width: `${pct}%` }}
-          />
-        </div>
-        <span className="w-12 shrink-0 text-right text-[14px] font-bold font-mono-tabular text-[#050505] dark:text-[#E4E6EB]">
-          {formatCompactCount(value)}
-        </span>
-      </div>
-    </div>
-  );
+interface AdminMediaRow {
+  id: number;
+  ownerId: number;
+  ownerUsername: string;
+  kind: string;
+  storageProvider: string;
+  url: string;
+  thumbnailUrl: string;
+  mimeType: string;
+  sizeBytes: number;
+  createdAt: string;
 }
 
-function BlueAreaChart({
-  series,
-  baselineLabel = '$0.00',
-}: {
-  series: InsightsResponse['series'];
-  baselineLabel?: string;
-}) {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const width = 420;
-  const height = 148;
-  const padLeft = 4;
-  const padRight = 4;
-  const padTop = 14;
-  const padBottom = 10;
-
-  const { linePoints, areaPath, coords } = useMemo(() => {
-    const pts = series.length > 0 ? series : [{ date: '', total: 0, reactions: 0, comments: 0, storyViews: 0 }];
-    const maxVal = Math.max(...pts.map((p) => p.total), 1);
-    const hasActivity = pts.some((p) => p.total > 0);
-    const innerW = width - padLeft - padRight;
-    const innerH = height - padTop - padBottom;
-    const stepX = pts.length > 1 ? innerW / (pts.length - 1) : innerW;
-
-    const c = pts.map((p, i) => {
-      const x = padLeft + i * stepX;
-      const y = hasActivity
-        ? padTop + innerH - (p.total / maxVal) * (innerH * 0.9)
-        : height - padBottom - 2;
-      return { x, y, item: p };
-    });
-
-    const lp = c.map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ');
-    const baseY = height - padBottom;
-    const ap =
-      c.length > 0
-        ? `M ${c[0].x.toFixed(1)},${baseY} ` +
-          c.map((pt) => `L ${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ') +
-          ` L ${c[c.length - 1].x.toFixed(1)},${baseY} Z`
-        : '';
-    return { linePoints: lp, areaPath: ap, coords: c };
-  }, [series]);
-
-  const activePoint = hoverIdx !== null ? coords[hoverIdx] : null;
-
-  return (
-    <div className="relative mt-4 w-full select-none">
-      {activePoint && activePoint.item.date && (
-        <div className="mb-1 flex items-center justify-between text-[12px] text-[#65676B] dark:text-[#B0B3B8]">
-          <span>{activePoint.item.date}</span>
-          <span className="font-semibold font-mono-tabular text-[#0866FF] dark:text-[#5AA7FF]">
-            {activePoint.item.total} interactions
-          </span>
-        </div>
-      )}
-      <div className="flex items-end gap-2">
-        <span className="pb-2 text-[12px] font-medium font-mono-tabular text-[#65676B] dark:text-[#B0B3B8]">
-          {baselineLabel}
-        </span>
-        <div className="relative flex-1 overflow-hidden">
-          <svg
-            viewBox={`0 0 ${width} ${height}`}
-            preserveAspectRatio="none"
-            className="h-[145px] w-full"
-            onMouseLeave={() => setHoverIdx(null)}
-            onMouseMove={(e) => {
-              if (coords.length === 0) return;
-              const rect = e.currentTarget.getBoundingClientRect();
-              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-              setHoverIdx(Math.round(ratio * (coords.length - 1)));
-            }}
-          >
-            <defs>
-              <linearGradient id="jabutefyAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#0866FF" stopOpacity="0.22" />
-                <stop offset="100%" stopColor="#0866FF" stopOpacity="0.04" />
-              </linearGradient>
-            </defs>
-            {/* Bottom baseline tint */}
-            <rect
-              x={padLeft}
-              y={height - padBottom - 8}
-              width={width - padLeft - padRight}
-              height={12}
-              fill="#EBF5FF"
-              className="dark:opacity-20"
-            />
-            {areaPath && <path d={areaPath} fill="url(#jabutefyAreaGrad)" />}
-            {linePoints && (
-              <polyline
-                fill="none"
-                stroke="#0866FF"
-                strokeWidth="2.4"
-                strokeLinejoin="round"
-                strokeLinecap="round"
-                points={linePoints}
-                vectorEffect="non-scaling-stroke"
-              />
-            )}
-            {activePoint && (
-              <circle
-                cx={activePoint.x}
-                cy={activePoint.y}
-                r="4.5"
-                fill="#0866FF"
-                stroke="#FFFFFF"
-                strokeWidth="2"
-              />
-            )}
-          </svg>
-        </div>
-      </div>
-    </div>
-  );
+interface AdminReportRow {
+  id: number;
+  reporterId: number;
+  targetType: string;
+  targetId: number;
+  reason: string;
+  details: string;
+  status: string;
+  createdAt: string;
 }
 
 export function AdminDashboardView() {
-  const me = useAppStore((s) => s.user);
+  const user = useAppStore((s) => s.user);
+  const darkMode = useAppStore((s) => s.darkMode);
+  const toggleDarkMode = useAppStore((s) => s.toggleDarkMode);
   const navigate = useAppStore((s) => s.navigate);
+  const wsConnected = useAppStore((s) => s.wsConnected);
+  const adminEvents = useAppStore((s) => s.adminEvents);
   const queryClient = useQueryClient();
 
-  const isAdmin = me?.role === 'admin' || me?.role === 'moderator';
+  const isMainAdmin = Boolean(user?.isMainAdmin || user?.role === 'super_admin');
+  const isAdminPanelUser =
+    isMainAdmin || user?.role === 'admin' || user?.role === 'moderator';
 
-  const [topTab, setTopTab] = useState<TopTab>('insights');
-  const [days, setDays] = useState<7 | 28 | 90>(28);
-  const [periodMenuOpen, setPeriodMenuOpen] = useState(false);
-  const [infoOpen, setInfoOpen] = useState<'views' | 'earnings' | null>(null);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [contentQuery, setContentQuery] = useState('');
+  const hasPerm = (perm: string) => {
+    if (!isAdminPanelUser) return false;
+    if (isMainAdmin) return true;
+    return (user?.permissions || []).includes(perm);
+  };
 
-  // Admin sub-tab state
-  const [adminTab, setAdminTab] = useState<AdminTab>('overview');
+  const navItems = useMemo(
+    () =>
+      [
+        { id: 'overview' as const, label: 'Live Overview', icon: LayoutDashboard, perm: 'overview.view' },
+        { id: 'content' as const, label: 'Posts, Videos & Reels', icon: Film, perm: 'content.view' },
+        { id: 'comments' as const, label: 'Comments', icon: MessageSquare, perm: 'comments.view' },
+        { id: 'media' as const, label: 'Uploaded Media', icon: HardDrive, perm: 'content.view' },
+        {
+          id: 'filters' as const,
+          label: 'Auto-Filter & Queue',
+          icon: Bot,
+          perm: hasPerm('filters.manage') ? 'filters.manage' : 'moderation.manage',
+        },
+        { id: 'users' as const, label: 'Users', icon: Users, perm: 'users.view' },
+        { id: 'reports' as const, label: 'Reports', icon: Flag, perm: 'reports.manage' },
+        { id: 'team' as const, label: 'Admin Team & Controls', icon: Crown, perm: 'team.manage' },
+        { id: 'communities' as const, label: 'Groups, Pages & Market', icon: FolderKanban, perm: 'communities.manage' },
+        { id: 'settings' as const, label: 'Settings & Sponsored', icon: Settings, perm: 'settings.manage' },
+        { id: 'audit' as const, label: 'Audit Logs', icon: Activity, perm: 'audit.view' },
+      ].filter((item) => hasPerm(item.perm)),
+    [user, isMainAdmin]
+  );
+
+  const [section, setSection] = useState<AdminSection>(() => navItems[0]?.id || 'overview');
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+  // Content filters & selection
+  const [contentTypeFilter, setContentTypeFilter] = useState<'all' | 'post' | 'video' | 'reel'>('all');
+  const [contentModFilter, setContentModFilter] = useState('all');
+  const [contentSearch, setContentSearch] = useState('');
+  const [contentPage, setContentPage] = useState(1);
+  const [selectedPostIds, setSelectedPostIds] = useState<Array<number | string>>([]);
+  const [inspectPost, setInspectPost] = useState<AdminPostRow | null>(null);
+
+  // Comments filters & selection
+  const [commentSearch, setCommentSearch] = useState('');
+  const [commentModFilter, setCommentModFilter] = useState('all');
+  const [commentPage, setCommentPage] = useState(1);
+  const [selectedCommentIds, setSelectedCommentIds] = useState<Array<number | string>>([]);
+
+  // Media filters
+  const [mediaKind, setMediaKind] = useState('all');
+  const [mediaSearch, setMediaSearch] = useState('');
+
+  // Users filters & selection
   const [userSearch, setUserSearch] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState('all');
+  const [userStatusFilter, setUserStatusFilter] = useState('all');
+  const [userPage, setUserPage] = useState(1);
+  const [selectedUserIds, setSelectedUserIds] = useState<Array<number | string>>([]);
+
+  // Settings & Sponsored state
   const [spTitle, setSpTitle] = useState('');
   const [spSub, setSpSub] = useState('');
   const [spUrl, setSpUrl] = useState('');
   const [spImg, setSpImg] = useState('');
   const [siteNotice, setSiteNotice] = useState('');
 
-  const insightsQuery = useQuery({
-    queryKey: ['creator-insights', days],
-    queryFn: () => apiFetch<InsightsResponse>(`/api/insights/me?days=${days}`),
-    enabled: Boolean(me),
-  });
-
-  // Admin queries (only fire when admin opens the Admin tab)
-  const inAdmin = isAdmin && topTab === 'admin';
-
+  // Queries
   const overviewQuery = useQuery({
-    queryKey: ['admin-overview'],
+    queryKey: ['admin', 'overview'],
     queryFn: () => apiFetch<{ stats: Record<string, number> }>('/api/admin/overview'),
-    enabled: inAdmin && adminTab === 'overview',
-  });
-
-  const usersQuery = useQuery({
-    queryKey: ['admin-users', userSearch],
-    queryFn: () =>
-      apiFetch<{
-        users: Array<{
-          id: number;
-          username: string;
-          email: string;
-          firstName: string;
-          lastName: string;
-          role: string;
-          status: string;
-        }>;
-      }>(`/api/admin/users?q=${encodeURIComponent(userSearch)}`),
-    enabled: inAdmin && adminTab === 'users',
+    enabled: isAdminPanelUser && hasPerm('overview.view'),
   });
 
   const postsQuery = useQuery({
-    queryKey: ['admin-posts'],
+    queryKey: ['admin', 'posts', contentTypeFilter, contentModFilter, contentSearch, contentPage],
     queryFn: () =>
-      apiFetch<{ posts: Array<{ id: number; authorId: number; content: string; audience: string }> }>(
-        '/api/admin/posts'
+      apiFetch<{ posts: AdminPostRow[] }>(
+        `/api/admin/posts?contentType=${contentTypeFilter}&moderationStatus=${contentModFilter}&q=${encodeURIComponent(
+          contentSearch
+        )}&page=${contentPage}&limit=50`
       ),
-    enabled: inAdmin && adminTab === 'posts',
+    enabled: isAdminPanelUser && section === 'content' && hasPerm('content.view'),
   });
 
   const commentsQuery = useQuery({
-    queryKey: ['admin-comments'],
+    queryKey: ['admin', 'comments', commentSearch, commentModFilter, commentPage],
     queryFn: () =>
-      apiFetch<{ comments: Array<{ id: number; postId: number; content: string }> }>(
-        '/api/admin/comments'
+      apiFetch<{ comments: AdminCommentRow[] }>(
+        `/api/admin/comments?q=${encodeURIComponent(commentSearch)}&moderationStatus=${commentModFilter}&page=${commentPage}&limit=50`
       ),
-    enabled: inAdmin && adminTab === 'comments',
-  });
-
-  const groupsQuery = useQuery({
-    queryKey: ['admin-groups'],
-    queryFn: () =>
-      apiFetch<{ groups: Array<{ id: number; name: string; privacy: string }> }>('/api/admin/groups'),
-    enabled: inAdmin && adminTab === 'groups',
-  });
-
-  const pagesQuery = useQuery({
-    queryKey: ['admin-pages'],
-    queryFn: () =>
-      apiFetch<{ pages: Array<{ id: number; name: string; category: string }> }>('/api/admin/pages'),
-    enabled: inAdmin && adminTab === 'pages',
-  });
-
-  const reportsQuery = useQuery({
-    queryKey: ['admin-reports'],
-    queryFn: () =>
-      apiFetch<{
-        reports: Array<{
-          id: number;
-          targetType: string;
-          targetId: number;
-          reason: string;
-          details: string;
-          status: string;
-          createdAt: string;
-        }>;
-      }>('/api/admin/reports'),
-    enabled: inAdmin && adminTab === 'reports',
+    enabled: isAdminPanelUser && section === 'comments' && hasPerm('comments.view'),
   });
 
   const mediaQuery = useQuery({
-    queryKey: ['admin-media'],
+    queryKey: ['admin', 'media', mediaKind],
+    queryFn: () => apiFetch<{ media: AdminMediaRow[] }>(`/api/admin/media?kind=${mediaKind}`),
+    enabled: isAdminPanelUser && section === 'media' && hasPerm('content.view'),
+  });
+
+  const usersQuery = useQuery({
+    queryKey: ['admin', 'users', userSearch, userRoleFilter, userStatusFilter, userPage],
     queryFn: () =>
-      apiFetch<{
-        media: Array<{ id: number; kind: string; storageProvider: string; mimeType: string; sizeBytes: number }>;
-      }>('/api/admin/media'),
-    enabled: inAdmin && adminTab === 'media',
+      apiFetch<{ users: AdminUserRow[]; total: number }>(
+        `/api/admin/users?q=${encodeURIComponent(userSearch)}&role=${userRoleFilter}&status=${userStatusFilter}&page=${userPage}&limit=50`
+      ),
+    enabled: isAdminPanelUser && section === 'users' && hasPerm('users.view'),
+  });
+
+  const reportsQuery = useQuery({
+    queryKey: ['admin', 'reports'],
+    queryFn: () => apiFetch<{ reports: AdminReportRow[] }>('/api/admin/reports'),
+    enabled: isAdminPanelUser && section === 'reports' && hasPerm('reports.manage'),
+  });
+
+  const groupsQuery = useQuery({
+    queryKey: ['admin', 'groups'],
+    queryFn: () => apiFetch<{ groups: Array<{ id: number; name: string; privacy: string; createdAt: string }> }>('/api/admin/groups'),
+    enabled: isAdminPanelUser && section === 'communities' && hasPerm('communities.manage'),
+  });
+
+  const pagesQuery = useQuery({
+    queryKey: ['admin', 'pages'],
+    queryFn: () => apiFetch<{ pages: Array<{ id: number; name: string; category: string; createdAt: string }> }>('/api/admin/pages'),
+    enabled: isAdminPanelUser && section === 'communities' && hasPerm('communities.manage'),
+  });
+
+  const listingsQuery = useQuery({
+    queryKey: ['admin', 'marketplace'],
+    queryFn: () =>
+      apiFetch<{ listings: Array<{ id: number; title: string; price: string; status: string }> }>(
+        '/api/admin/marketplace'
+      ),
+    enabled: isAdminPanelUser && section === 'communities' && hasPerm('communities.manage'),
   });
 
   const sponsoredQuery = useQuery({
@@ -355,61 +270,131 @@ export function AdminDashboardView() {
       apiFetch<{ items: Array<{ id: number; title: string; subtitle: string; targetUrl: string }> }>(
         '/api/sponsored'
       ),
-    enabled: inAdmin && adminTab === 'sponsored',
+    enabled: isAdminPanelUser && section === 'settings' && hasPerm('settings.manage'),
   });
 
   const settingsQuery = useQuery({
-    queryKey: ['admin-settings'],
-    queryFn: () =>
-      apiFetch<{ settings: Array<{ key: string; value: string; updatedAt: string }> }>(
-        '/api/admin/settings'
-      ),
-    enabled: inAdmin && adminTab === 'settings',
+    queryKey: ['admin', 'settings'],
+    queryFn: () => apiFetch<{ settings: Record<string, string> }>('/api/admin/settings'),
+    enabled: isAdminPanelUser && section === 'settings' && hasPerm('settings.manage'),
   });
 
   const auditQuery = useQuery({
-    queryKey: ['admin-audit'],
+    queryKey: ['admin', 'audit'],
     queryFn: () =>
       apiFetch<{
-        logs: Array<{ id: number; actorId: number; action: string; targetType: string; createdAt: string }>;
+        logs: Array<{
+          id: number;
+          actorId: number | null;
+          actorUsername: string;
+          action: string;
+          targetType: string;
+          targetId: number | null;
+          createdAt: string;
+        }>;
       }>('/api/admin/audit-logs'),
-    enabled: inAdmin && adminTab === 'audit',
+    enabled: isAdminPanelUser && section === 'audit' && hasPerm('audit.view'),
   });
 
-  // Admin Mutations
-  const updateUserMutation = useMutation({
-    mutationFn: ({ id, role, status }: { id: number; role?: string; status?: string }) =>
-      apiFetch(`/api/admin/users/${id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ role, status }),
-      }),
+  // Mutations
+  const deletePostMutation = useMutation({
+    mutationFn: (id: number) => apiFetch(`/api/admin/posts/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['admin-users'] });
-      queryClient.invalidateQueries({ queryKey: ['admin-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'posts'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'overview'] });
+      setInspectPost(null);
     },
   });
 
-  const deletePostMutation = useMutation({
-    mutationFn: (id: number) => apiFetch(`/api/posts/${id}`, { method: 'DELETE' }),
+  const bulkDeletePostsMutation = useMutation({
+    mutationFn: (ids: number[]) =>
+      apiFetch('/api/admin/posts/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+      }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['admin-posts'] });
-      queryClient.invalidateQueries({ queryKey: ['feed'] });
+      setSelectedPostIds([]);
+      queryClient.invalidateQueries({ queryKey: ['admin', 'posts'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'overview'] });
+    },
+  });
+
+  const modPostMutation = useMutation({
+    mutationFn: ({ id, moderationStatus }: { id: number; moderationStatus: string }) =>
+      apiFetch(`/api/admin/posts/${id}/moderation`, {
+        method: 'PATCH',
+        body: JSON.stringify({ moderationStatus }),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin', 'posts'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'overview'] });
+      setInspectPost(null);
     },
   });
 
   const deleteCommentMutation = useMutation({
-    mutationFn: (id: number) => apiFetch(`/api/comments/${id}`, { method: 'DELETE' }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin-comments'] }),
+    mutationFn: (id: number) => apiFetch(`/api/admin/comments/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin', 'comments'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'overview'] });
+    },
   });
 
-  const deleteGroupMutation = useMutation({
-    mutationFn: (id: number) => apiFetch(`/api/admin/groups/${id}`, { method: 'DELETE' }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin-groups'] }),
+  const bulkDeleteCommentsMutation = useMutation({
+    mutationFn: (ids: number[]) =>
+      apiFetch('/api/admin/comments/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+      }),
+    onSuccess: () => {
+      setSelectedCommentIds([]);
+      queryClient.invalidateQueries({ queryKey: ['admin', 'comments'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'overview'] });
+    },
   });
 
-  const deletePageMutation = useMutation({
-    mutationFn: (id: number) => apiFetch(`/api/admin/pages/${id}`, { method: 'DELETE' }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin-pages'] }),
+  const deleteMediaMutation = useMutation({
+    mutationFn: (id: number) => apiFetch(`/api/admin/media/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin', 'media'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'overview'] });
+    },
+  });
+
+  const updateUserMutation = useMutation({
+    mutationFn: ({ id, status, role }: { id: number; status?: string; role?: string }) =>
+      apiFetch(`/api/admin/users/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status, role }),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'overview'] });
+    },
+  });
+
+  const deleteUserMutation = useMutation({
+    mutationFn: ({ id, permanent }: { id: number; permanent?: boolean }) =>
+      apiFetch(`/api/admin/users/${id}${permanent ? '?permanent=true' : ''}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'overview'] });
+    },
+  });
+
+  const bulkUsersMutation = useMutation({
+    mutationFn: ({ ids, action }: { ids: number[]; action: 'suspend' | 'activate' | 'delete' }) =>
+      apiFetch('/api/admin/users/bulk', {
+        method: 'POST',
+        body: JSON.stringify({ ids, action }),
+      }),
+    onSuccess: () => {
+      setSelectedUserIds([]);
+      queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'overview'] });
+    },
   });
 
   const resolveReportMutation = useMutation({
@@ -419,16 +404,36 @@ export function AdminDashboardView() {
         body: JSON.stringify({ status }),
       }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['admin-reports'] });
-      queryClient.invalidateQueries({ queryKey: ['admin-overview'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'reports'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'overview'] });
     },
+  });
+
+  const deleteGroupMutation = useMutation({
+    mutationFn: (id: number) => apiFetch(`/api/admin/groups/${id}`, { method: 'DELETE' }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin', 'groups'] }),
+  });
+
+  const deletePageMutation = useMutation({
+    mutationFn: (id: number) => apiFetch(`/api/admin/pages/${id}`, { method: 'DELETE' }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin', 'pages'] }),
+  });
+
+  const deleteListingMutation = useMutation({
+    mutationFn: (id: number) => apiFetch(`/api/admin/marketplace/${id}`, { method: 'DELETE' }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin', 'marketplace'] }),
   });
 
   const createSponsoredMutation = useMutation({
     mutationFn: () =>
       apiFetch('/api/admin/sponsored', {
         method: 'POST',
-        body: JSON.stringify({ title: spTitle, subtitle: spSub, targetUrl: spUrl, imageUrl: spImg }),
+        body: JSON.stringify({
+          title: spTitle,
+          subtitle: spSub,
+          targetUrl: spUrl,
+          imageUrl: spImg,
+        }),
       }),
     onSuccess: () => {
       setSpTitle('');
@@ -447,721 +452,1170 @@ export function AdminDashboardView() {
   const saveSettingMutation = useMutation({
     mutationFn: () =>
       apiFetch('/api/admin/settings', {
-        method: 'PUT',
-        body: JSON.stringify({ key: 'site_notice', value: siteNotice }),
+        method: 'PATCH',
+        body: JSON.stringify({ site_notice: siteNotice }),
       }),
-    onSuccess: () => {
-      setSiteNotice('');
-      queryClient.invalidateQueries({ queryKey: ['admin-settings'] });
-    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin', 'settings'] }),
   });
 
-  const ins = insightsQuery.data;
-  const maxViewsBar = Math.max(ins?.currentViews ?? 0, ins?.previousViews ?? 0, 1);
-
-  const filteredPosts = useMemo(() => {
-    const list = ins?.recentPosts || [];
-    const q = contentQuery.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
-      (p) => p.content.toLowerCase().includes(q) || p.postType.toLowerCase().includes(q)
+  if (!isAdminPanelUser) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F0F2F5] p-6 dark:bg-[#18191A]">
+        <div className="max-w-md rounded-2xl border border-[#E4E6EB] bg-white p-8 text-center shadow-lg dark:border-[#3E4042] dark:bg-[#242526]">
+          <ShieldCheck className="mx-auto mb-3 h-12 w-12 text-[#E41E3F]" />
+          <h1 className="text-xl font-bold text-[#050505] dark:text-[#E4E6EB]">
+            Admin Access Required
+          </h1>
+          <p className="mt-2 text-sm text-[#65676B] dark:text-[#B0B3B8]">
+            You need an Administrator or Moderator role assigned by the Main Admin to open the Control Center.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('home')}
+            className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#0866FF] px-5 py-2.5 text-sm font-semibold text-white"
+          >
+            <ArrowLeft className="h-4 w-4" /> Back to App
+          </button>
+        </div>
+      </div>
     );
-  }, [ins?.recentPosts, contentQuery]);
+  }
 
-  const topTabs: Array<{ id: TopTab; label: string }> = [
-    { id: 'home', label: 'Home' },
-    { id: 'insights', label: 'Insights' },
-    { id: 'content', label: 'Content' },
-    { id: 'engagement', label: 'Engagement' },
-    ...(isAdmin ? [{ id: 'admin' as TopTab, label: 'Admin' }] : []),
-  ];
+  const stats = overviewQuery.data?.stats || {};
 
-  return (
-    <div className="min-h-[calc(100dvh-58px)] w-full bg-white text-[#050505] dark:bg-[#242526] dark:text-[#E4E6EB] sm:min-h-[700px] sm:rounded-xl sm:fb-card-shadow">
-      {/* TOP BAR — Exact match for reference screenshot: <   Professional dashboard   🔍 */}
-      <div className="sticky top-0 z-30 flex h-[54px] items-center justify-between border-b border-[#E4E6EB]/70 bg-white px-3 dark:border-[#3E4042] dark:bg-[#242526] sm:static sm:rounded-t-xl sm:px-5">
-        {searchOpen ? (
-          <div className="flex w-full items-center gap-2">
-            <Search className="h-5 w-5 shrink-0 text-[#65676B]" />
-            <input
-              type="text"
-              autoFocus
-              value={topTab === 'admin' ? userSearch : contentQuery}
-              onChange={(e) => {
-                if (topTab === 'admin') {
-                  setUserSearch(e.target.value);
-                  setAdminTab('users');
-                } else {
-                  setContentQuery(e.target.value);
-                  setTopTab('content');
-                }
-              }}
-              placeholder={topTab === 'admin' ? 'Search users...' : 'Search your posts...'}
-              className="flex-1 bg-transparent text-[15px] focus:outline-none"
+  // Table Columns
+  const postColumns: TableColumn<AdminPostRow>[] = [
+    {
+      key: 'id',
+      label: 'ID',
+      sortable: true,
+      sortValue: (p) => p.id,
+      render: (p) => <span className="font-mono-tabular text-xs font-semibold">#{p.id}</span>,
+    },
+    {
+      key: 'kind',
+      label: 'Type',
+      sortable: true,
+      sortValue: (p) => p.contentKind,
+      render: (p) => (
+        <span
+          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold uppercase ${
+            p.contentKind === 'reel'
+              ? 'bg-pink-100 text-pink-700 dark:bg-pink-950/40 dark:text-pink-300'
+              : p.contentKind === 'video'
+                ? 'bg-purple-100 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300'
+                : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+          }`}
+        >
+          {p.contentKind === 'reel' ? (
+            <Film className="h-3 w-3" />
+          ) : p.contentKind === 'video' ? (
+            <Video className="h-3 w-3" />
+          ) : (
+            <FileText className="h-3 w-3" />
+          )}
+          {p.contentKind}
+        </span>
+      ),
+    },
+    {
+      key: 'content',
+      label: 'Content Preview',
+      render: (p) => (
+        <div className="flex max-w-sm items-center gap-2.5">
+          {p.media[0]?.thumbnailUrl || p.media[0]?.url ? (
+            <img
+              src={p.media[0].thumbnailUrl || p.media[0].url}
+              alt=""
+              className="h-10 w-10 shrink-0 rounded-lg object-cover bg-[#F0F2F5]"
             />
+          ) : null}
+          <div className="min-w-0">
+            <p className="truncate font-medium text-[#050505] dark:text-[#E4E6EB]">
+              {p.content || '(media upload)'}
+            </p>
+            <p className="text-xs text-[#65676B]">
+              @{p.authorUsername} · {p.audience}
+            </p>
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'moderationStatus',
+      label: 'Moderation',
+      render: (p) => (
+        <span
+          className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold capitalize ${
+            p.moderationStatus === 'approved'
+              ? 'bg-green-100 text-green-800 dark:bg-green-950/40 dark:text-green-300'
+              : p.moderationStatus === 'hidden'
+                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                : 'bg-red-100 text-[#E41E3F] dark:bg-red-950/40'
+          }`}
+        >
+          {p.moderationStatus}
+        </span>
+      ),
+    },
+    {
+      key: 'views',
+      label: 'Views',
+      align: 'right',
+      sortable: true,
+      sortValue: (p) => p.viewCount,
+      render: (p) => <span className="font-mono-tabular text-xs">{formatCompactCount(p.viewCount)}</span>,
+    },
+    {
+      key: 'createdAt',
+      label: 'Uploaded',
+      sortable: true,
+      sortValue: (p) => p.createdAt,
+      render: (p) => <span className="text-xs text-[#65676B]">{formatRelativeTime(p.createdAt)}</span>,
+    },
+    {
+      key: 'actions',
+      label: 'Actions',
+      align: 'right',
+      render: (p) => (
+        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+          {hasPerm('content.delete') && (
             <button
               type="button"
-              onClick={() => {
-                setSearchOpen(false);
-                setContentQuery('');
-              }}
-              aria-label="Close search"
-              className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C]"
+              onClick={() => deletePostMutation.mutate(p.id)}
+              className="rounded-lg p-1.5 text-[#E41E3F] hover:bg-[#FFF0F2] dark:hover:bg-red-950/30"
+              title="Delete content"
             >
-              <X className="h-5 w-5" />
+              <Trash2 className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+      ),
+    },
+  ];
+
+  const commentColumns: TableColumn<AdminCommentRow>[] = [
+    {
+      key: 'id',
+      label: 'ID',
+      sortable: true,
+      sortValue: (c) => c.id,
+      render: (c) => <span className="font-mono-tabular text-xs font-semibold">#{c.id}</span>,
+    },
+    {
+      key: 'author',
+      label: 'Author',
+      render: (c) => (
+        <div>
+          <p className="font-semibold text-[#050505] dark:text-[#E4E6EB]">{c.authorName}</p>
+          <p className="text-xs text-[#65676B]">@{c.authorUsername}</p>
+        </div>
+      ),
+    },
+    {
+      key: 'content',
+      label: 'Comment',
+      render: (c) => (
+        <p className="max-w-md truncate text-sm text-[#050505] dark:text-[#E4E6EB]">{c.content}</p>
+      ),
+    },
+    {
+      key: 'postId',
+      label: 'Post',
+      render: (c) => <span className="font-mono-tabular text-xs">Post #{c.postId}</span>,
+    },
+    {
+      key: 'moderationStatus',
+      label: 'Status',
+      render: (c) => (
+        <span className="rounded-full bg-[#F0F2F5] px-2 py-0.5 text-[11px] font-semibold capitalize dark:bg-[#3A3B3C]">
+          {c.moderationStatus}
+        </span>
+      ),
+    },
+    {
+      key: 'createdAt',
+      label: 'Posted',
+      sortable: true,
+      sortValue: (c) => c.createdAt,
+      render: (c) => <span className="text-xs text-[#65676B]">{formatRelativeTime(c.createdAt)}</span>,
+    },
+    {
+      key: 'actions',
+      label: 'Delete',
+      align: 'right',
+      render: (c) =>
+        hasPerm('comments.delete') ? (
+          <button
+            type="button"
+            onClick={() => deleteCommentMutation.mutate(c.id)}
+            className="rounded-lg p-1.5 text-[#E41E3F] hover:bg-[#FFF0F2] dark:hover:bg-red-950/30"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        ) : null,
+    },
+  ];
+
+  const userColumns: TableColumn<AdminUserRow>[] = [
+    {
+      key: 'user',
+      label: 'User',
+      sortable: true,
+      sortValue: (u) => u.username,
+      render: (u) => (
+        <div className="flex items-center gap-2.5">
+          <div className="relative flex h-8 w-8 items-center justify-center rounded-full bg-[#E4E6EB] text-xs font-bold dark:bg-[#3A3B3C]">
+            {(u.firstName?.[0] || u.username[0] || 'U').toUpperCase()}
+            {u.online && (
+              <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#31A24C]" />
+            )}
+          </div>
+          <div>
+            <p className="font-semibold text-[#050505] dark:text-[#E4E6EB]">
+              {`${u.firstName} ${u.lastName}`.trim() || u.username}
+            </p>
+            <p className="text-xs text-[#65676B]">
+              @{u.username} · {u.email}
+            </p>
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'role',
+      label: 'Role',
+      sortable: true,
+      sortValue: (u) => u.role,
+      render: (u) => (
+        <span
+          className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold ${
+            u.role === 'super_admin'
+              ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+              : u.role === 'admin' || u.role === 'moderator'
+                ? 'bg-[#E7F3FF] text-[#0866FF] dark:bg-[#0866FF]/20'
+                : 'bg-[#F0F2F5] text-[#65676B] dark:bg-[#3A3B3C] dark:text-[#B0B3B8]'
+          }`}
+        >
+          {u.role === 'super_admin' ? 'Main Admin' : u.role}
+        </span>
+      ),
+    },
+    {
+      key: 'status',
+      label: 'Status',
+      sortable: true,
+      sortValue: (u) => u.status,
+      render: (u) => (
+        <span
+          className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold capitalize ${
+            u.status === 'active'
+              ? 'bg-green-100 text-green-800 dark:bg-green-950/40 dark:text-green-300'
+              : u.status === 'suspended'
+                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+                : 'bg-red-100 text-[#E41E3F] dark:bg-red-950/40'
+          }`}
+        >
+          {u.status}
+        </span>
+      ),
+    },
+    {
+      key: 'createdAt',
+      label: 'Joined',
+      sortable: true,
+      sortValue: (u) => u.createdAt,
+      render: (u) => <span className="text-xs text-[#65676B]">{formatRelativeTime(u.createdAt)}</span>,
+    },
+    {
+      key: 'actions',
+      label: 'Controls',
+      align: 'right',
+      render: (u) =>
+        u.role === 'super_admin' ? (
+          <span className="text-xs text-[#65676B]">Protected</span>
+        ) : (
+          <div className="flex items-center justify-end gap-1.5">
+            {hasPerm('users.manage') && u.status !== 'deleted' && (
+              <select
+                value={u.status}
+                onChange={(e) => updateUserMutation.mutate({ id: u.id, status: e.target.value })}
+                className="rounded-lg border border-[#CED0D4] px-2 py-1 text-xs font-semibold dark:border-[#3E4042] dark:bg-[#3A3B3C]"
+              >
+                <option value="active">Active</option>
+                <option value="suspended">Suspended</option>
+              </select>
+            )}
+            {hasPerm('users.delete') && u.id !== user?.id && (
+              <button
+                type="button"
+                onClick={() => {
+                  const msg =
+                    u.status === 'deleted' && isMainAdmin
+                      ? `Permanently purge @${u.username} from database?`
+                      : `Delete user @${u.username}?`;
+                  if (confirm(msg)) {
+                    deleteUserMutation.mutate({
+                      id: u.id,
+                      permanent: u.status === 'deleted' && isMainAdmin,
+                    });
+                  }
+                }}
+                className="rounded-lg p-1.5 text-[#E41E3F] hover:bg-[#FFF0F2] dark:hover:bg-red-950/30"
+                title={u.status === 'deleted' && isMainAdmin ? 'Permanently purge user' : 'Delete user'}
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        ),
+    },
+  ];
+
+  const filteredMedia = useMemo(() => {
+    const q = mediaSearch.trim().toLowerCase();
+    const list = mediaQuery.data?.media || [];
+    if (!q) return list;
+    return list.filter(
+      (m) =>
+        m.ownerUsername.toLowerCase().includes(q) ||
+        m.mimeType.toLowerCase().includes(q) ||
+        m.kind.toLowerCase().includes(q)
+    );
+  }, [mediaQuery.data?.media, mediaSearch]);
+
+  const mediaColumns: TableColumn<AdminMediaRow>[] = [
+    {
+      key: 'preview',
+      label: 'Upload',
+      render: (m) => (
+        <div className="flex items-center gap-2.5">
+          {m.kind === 'image' ? (
+            <img src={m.url} alt="" className="h-10 w-10 rounded-lg object-cover bg-[#F0F2F5]" />
+          ) : (
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#F0F2F5] dark:bg-[#3A3B3C]">
+              {m.kind === 'video' ? <Video className="h-5 w-5 text-[#0866FF]" /> : <ImageIcon className="h-5 w-5" />}
+            </div>
+          )}
+          <div>
+            <p className="font-mono text-xs font-semibold">#{m.id} · {m.kind}</p>
+            <p className="text-xs text-[#65676B]">by @{m.ownerUsername}</p>
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'mimeType',
+      label: 'MIME / Provider',
+      render: (m) => (
+        <span className="font-mono text-xs">
+          {m.mimeType} ({m.storageProvider})
+        </span>
+      ),
+    },
+    {
+      key: 'sizeBytes',
+      label: 'Size',
+      align: 'right',
+      sortable: true,
+      sortValue: (m) => m.sizeBytes,
+      render: (m) => (
+        <span className="font-mono-tabular text-xs">{(m.sizeBytes / 1024).toFixed(1)} KB</span>
+      ),
+    },
+    {
+      key: 'createdAt',
+      label: 'Uploaded',
+      sortable: true,
+      sortValue: (m) => m.createdAt,
+      render: (m) => <span className="text-xs text-[#65676B]">{formatRelativeTime(m.createdAt)}</span>,
+    },
+    {
+      key: 'actions',
+      label: 'Delete',
+      align: 'right',
+      render: (m) =>
+        hasPerm('content.delete') ? (
+          <button
+            type="button"
+            onClick={() => {
+              if (confirm(`Delete uploaded media #${m.id}?`)) {
+                deleteMediaMutation.mutate(m.id);
+              }
+            }}
+            className="rounded-lg p-1.5 text-[#E41E3F] hover:bg-[#FFF0F2] dark:hover:bg-red-950/30"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        ) : null,
+    },
+  ];
+
+  const reportColumns: TableColumn<AdminReportRow>[] = [
+    {
+      key: 'target',
+      label: 'Reported Target',
+      render: (r) => (
+        <div>
+          <p className="font-semibold text-[#050505] dark:text-[#E4E6EB]">
+            {r.targetType.toUpperCase()} #{r.targetId}
+          </p>
+          <p className="text-xs text-[#65676B]">{r.reason}</p>
+          {r.details && <p className="mt-0.5 text-xs text-[#65676B]">{r.details}</p>}
+        </div>
+      ),
+    },
+    {
+      key: 'status',
+      label: 'Status',
+      render: (r) => (
+        <span
+          className={`rounded-full px-2 py-0.5 text-[11px] font-bold uppercase ${
+            r.status === 'open'
+              ? 'bg-red-100 text-[#E41E3F]'
+              : 'bg-[#F0F2F5] text-[#65676B] dark:bg-[#3A3B3C]'
+          }`}
+        >
+          {r.status}
+        </span>
+      ),
+    },
+    {
+      key: 'createdAt',
+      label: 'Submitted',
+      sortable: true,
+      sortValue: (r) => r.createdAt,
+      render: (r) => <span className="text-xs text-[#65676B]">{formatRelativeTime(r.createdAt)}</span>,
+    },
+    {
+      key: 'actions',
+      label: 'Actions',
+      align: 'right',
+      render: (r) =>
+        r.status === 'open' ? (
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => resolveReportMutation.mutate({ id: r.id, status: 'resolved' })}
+              className="rounded-lg bg-[#0866FF] px-3 py-1 text-xs font-semibold text-white"
+            >
+              Resolve
+            </button>
+            <button
+              type="button"
+              onClick={() => resolveReportMutation.mutate({ id: r.id, status: 'dismissed' })}
+              className="rounded-lg bg-[#E4E6EB] px-3 py-1 text-xs font-semibold text-[#050505] dark:bg-[#3A3B3C] dark:text-[#E4E6EB]"
+            >
+              Dismiss
             </button>
           </div>
         ) : (
-          <>
-            <button
-              type="button"
-              onClick={() => navigate('profile', { username: me?.username })}
-              aria-label="Back"
-              className="flex h-9 w-9 items-center justify-center rounded-full text-[#050505] hover:bg-[#F0F2F5] dark:text-[#E4E6EB] dark:hover:bg-[#3A3B3C]"
-            >
-              <ChevronLeft className="h-6 w-6 stroke-[2]" />
-            </button>
-            <h1 className="text-[18px] font-bold tracking-[-0.01em] text-[#050505] dark:text-[#E4E6EB]">
-              Professional dashboard
-            </h1>
-            <button
-              type="button"
-              onClick={() => setSearchOpen(true)}
-              aria-label="Search dashboard"
-              className="flex h-9 w-9 items-center justify-center rounded-full text-[#050505] hover:bg-[#F0F2F5] dark:text-[#E4E6EB] dark:hover:bg-[#3A3B3C]"
-            >
-              <Search className="h-[22px] w-[22px] stroke-[2.2]" />
-            </button>
-          </>
-        )}
-      </div>
+          <span className="text-xs text-[#65676B]">Closed</span>
+        ),
+    },
+  ];
 
-      {/* HORIZONTAL SCROLLABLE PILL TABS — Exact match for reference screenshot */}
-      <div className="flex items-center gap-1.5 overflow-x-auto px-4 py-3 no-scrollbar sm:px-6">
-        {topTabs.map((t) => {
-          const active = topTab === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTopTab(t.id)}
-              className={`shrink-0 rounded-full px-4 py-2 text-[15px] font-semibold transition-colors whitespace-nowrap ${
-                active
-                  ? 'bg-[#EBF5FF] text-[#0866FF] dark:bg-[#263951] dark:text-[#5AA7FF]'
-                  : 'text-[#050505] hover:bg-[#F0F2F5] dark:text-[#E4E6EB] dark:hover:bg-[#3A3B3C]'
-              }`}
-            >
-              {t.label}
-            </button>
-          );
-        })}
-      </div>
+  const activeNavMeta = navItems.find((n) => n.id === section);
 
-      {/* INSIGHTS TAB — Pixel-faithful recreation of reference screenshot */}
-      {topTab === 'insights' && (
-        <div className="px-4 pb-10 pt-2 sm:px-6">
-          {/* Period Dropdown + Date Range */}
-          <div className="flex items-center justify-between gap-3">
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setPeriodMenuOpen((v) => !v)}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#E4E6EB] px-3.5 py-2 text-[14px] font-semibold text-[#050505] transition-colors hover:bg-[#D8DADF] dark:bg-[#3A3B3C] dark:text-[#E4E6EB] dark:hover:bg-[#4E4F50]"
-              >
-                <span>Last {days} days</span>
-                <ChevronDown className="h-4 w-4 fill-current" />
-              </button>
-              {periodMenuOpen && (
-                <div className="absolute left-0 top-11 z-20 w-44 rounded-lg border border-[#E4E6EB] bg-white py-1 shadow-lg dark:border-[#3E4042] dark:bg-[#242526]">
-                  {([7, 28, 90] as const).map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => {
-                        setDays(d);
-                        setPeriodMenuOpen(false);
-                      }}
-                      className={`flex w-full items-center justify-between px-3.5 py-2 text-left text-[14px] font-medium hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] ${
-                        days === d ? 'text-[#0866FF] font-semibold dark:text-[#5AA7FF]' : ''
-                      }`}
-                    >
-                      <span>Last {d} days</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <span className="text-[15px] font-bold text-[#050505] dark:text-[#E4E6EB]">
-              {formatDateRange(ins?.startDate, ins?.endDate, days)}
-            </span>
-          </div>
-
-          {/* METRIC BLOCK 1: Views */}
-          <section className="mt-6">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <h2 className="text-[21px] font-bold tracking-[-0.02em] font-mono-tabular text-[#050505] dark:text-[#E4E6EB]">
-                  {insightsQuery.isLoading ? '—' : (ins?.currentViews ?? 0).toLocaleString()} Views
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setInfoOpen((cur) => (cur === 'views' ? null : 'views'))}
-                  aria-label="Views info"
-                  className="flex h-5 w-5 items-center justify-center rounded-full bg-[#65676B] text-white hover:opacity-80 dark:bg-[#B0B3B8] dark:text-[#18191A]"
-                >
-                  <Info className="h-3.5 w-3.5 stroke-[2.5]" />
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => setTopTab('engagement')}
-                className="text-[15px] font-medium text-[#0866FF] hover:underline dark:text-[#5AA7FF]"
-              >
-                See all
-              </button>
-            </div>
-
-            {infoOpen === 'views' && (
-              <p className="mt-2 rounded-lg bg-[#F0F2F5] px-3 py-2 text-[12px] text-[#65676B] dark:bg-[#3A3B3C] dark:text-[#B0B3B8]">
-                Calculated directly from your real PostgreSQL story views, post reactions, and
-                comments over the last {days} days compared to the prior {days} days.
-              </p>
-            )}
-
-            <DeltaLine pct={ins?.viewsDeltaPct ?? 0} days={days} />
-
-            <div className="mt-5 space-y-4">
-              <ComparisonBarRow
-                label={`Last ${days} days`}
-                value={ins?.currentViews ?? 0}
-                maxValue={maxViewsBar}
-              />
-              <ComparisonBarRow
-                label={`Previous ${days} days`}
-                value={ins?.previousViews ?? 0}
-                maxValue={maxViewsBar}
-              />
-            </div>
-          </section>
-
-          <hr className="my-7 border-[#E4E6EB] dark:border-[#3E4042]" />
-
-          {/* METRIC BLOCK 2: Approximate earnings & Daily Area Line Chart */}
-          <section>
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-[21px] font-bold leading-tight tracking-[-0.02em] font-mono-tabular text-[#050505] dark:text-[#E4E6EB]">
-                  ${(ins?.approximateEarningsUsd ?? 0).toFixed(2)} in approximate
-                  <br className="sm:hidden" /> earnings
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setInfoOpen((cur) => (cur === 'earnings' ? null : 'earnings'))}
-                  aria-label="Earnings info"
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#65676B] text-white hover:opacity-80 dark:bg-[#B0B3B8] dark:text-[#18191A]"
-                >
-                  <Info className="h-3.5 w-3.5 stroke-[2.5]" />
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => setTopTab('content')}
-                className="shrink-0 pt-0.5 text-[15px] font-medium text-[#0866FF] hover:underline dark:text-[#5AA7FF]"
-              >
-                See all
-              </button>
-            </div>
-
-            {infoOpen === 'earnings' && (
-              <p className="mt-2 rounded-lg bg-[#F0F2F5] px-3 py-2 text-[12px] text-[#65676B] dark:bg-[#3A3B3C] dark:text-[#B0B3B8]">
-                Creator monetization payouts are currently $0.00 until configured. The blue chart
-                plots your live daily activity from PostgreSQL across the selected period.
-              </p>
-            )}
-
-            <DeltaLine pct={ins?.engagementDeltaPct ?? 0} days={days} />
-
-            <BlueAreaChart series={ins?.series || []} baselineLabel="$0.00" />
-          </section>
-        </div>
+  return (
+    <div className="flex min-h-screen bg-[#F0F2F5] text-[#050505] dark:bg-[#18191A] dark:text-[#E4E6EB]">
+      {/* Mobile Sidebar Backdrop */}
+      {mobileSidebarOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
+          onClick={() => setMobileSidebarOpen(false)}
+        />
       )}
 
-      {/* HOME TAB */}
-      {topTab === 'home' && (
-        <div className="space-y-5 px-4 pb-10 pt-2 sm:px-6">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {[
-              { label: 'Total posts', value: ins?.totalPostsAllTime ?? 0 },
-              { label: `Views (${days}d)`, value: ins?.currentViews ?? 0 },
-              { label: `Reactions (${days}d)`, value: ins?.currentReactions ?? 0 },
-              { label: `Comments (${days}d)`, value: ins?.currentComments ?? 0 },
-            ].map((stat) => (
-              <div
-                key={stat.label}
-                className="rounded-xl border border-[#E4E6EB] bg-[#F8F9FA] p-4 dark:border-[#3E4042] dark:bg-[#1C1D1E]"
-              >
-                <p className="text-[12px] font-semibold text-[#65676B] dark:text-[#B0B3B8]">
-                  {stat.label}
-                </p>
-                <p className="mt-1 text-[22px] font-bold font-mono-tabular">
-                  {formatCompactCount(stat.value)}
-                </p>
-              </div>
-            ))}
-          </div>
-
-          <div className="rounded-xl border border-[#E4E6EB] p-4 dark:border-[#3E4042]">
-            <h3 className="text-[16px] font-bold">Quick actions</h3>
-            <p className="mt-0.5 text-[13px] text-[#65676B] dark:text-[#B0B3B8]">
-              Share new posts or vertical reels to grow your reach on jabutefy.
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => navigate('home')}
-                className="rounded-lg bg-[#0866FF] px-4 py-2 text-[14px] font-semibold text-white hover:bg-[#075CE6]"
-              >
-                Create post
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('video')}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#E4E6EB] px-4 py-2 text-[14px] font-semibold text-[#050505] hover:bg-[#D8DADF] dark:bg-[#3A3B3C] dark:text-[#E4E6EB]"
-              >
-                <Film className="h-4 w-4" />
-                <span>Open Reels</span>
-              </button>
+      {/* Dedicated Admin Sidebar */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-[#E4E6EB] bg-white transition-transform lg:static lg:translate-x-0 dark:border-[#3E4042] dark:bg-[#242526] ${
+          mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="flex h-16 items-center justify-between border-b border-[#E4E6EB] px-4 dark:border-[#3E4042]">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0866FF] text-white">
+              <Shield className="h-5 w-5" />
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* CONTENT TAB */}
-      {topTab === 'content' && (
-        <div className="space-y-3 px-4 pb-10 pt-2 sm:px-6">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[17px] font-bold">Recent posts &amp; reels</h2>
-            <span className="text-[13px] text-[#65676B] dark:text-[#B0B3B8]">
-              {filteredPosts.length} shown
-            </span>
-          </div>
-          {filteredPosts.length === 0 ? (
-            <div className="rounded-xl border border-[#E4E6EB] p-8 text-center dark:border-[#3E4042]">
-              <p className="text-[14px] text-[#65676B] dark:text-[#B0B3B8]">
-                No posts found yet. Share a post or upload a reel to see performance here.
+            <div>
+              <p className="text-sm font-bold leading-tight">Jabutefy Admin</p>
+              <p className="text-[11px] text-[#65676B] dark:text-[#B0B3B8]">
+                {isMainAdmin ? 'Main Admin' : user?.roleLabel || user?.role}
               </p>
             </div>
-          ) : (
-            <div className="divide-y divide-[#E4E6EB] rounded-xl border border-[#E4E6EB] dark:divide-[#3E4042] dark:border-[#3E4042]">
-              {filteredPosts.map((p) => (
-                <div key={p.id} className="flex items-center justify-between gap-3 p-3.5">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[14px] font-semibold">
-                      {p.content || `(${p.postType} post)`}
-                    </p>
-                    <p className="mt-0.5 text-[12px] text-[#65676B] dark:text-[#B0B3B8]">
-                      {p.postType.toUpperCase()} · {formatRelativeTime(p.createdAt)}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-4 text-[13px] font-mono-tabular">
-                    <div className="text-right">
-                      <p className="font-bold">{p.reactionCount}</p>
-                      <p className="text-[11px] text-[#65676B] dark:text-[#B0B3B8]">Likes</p>
-                    </div>
-                    <div className="text-right">
-                      <p className="font-bold">{p.commentCount}</p>
-                      <p className="text-[11px] text-[#65676B] dark:text-[#B0B3B8]">Comments</p>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ENGAGEMENT TAB */}
-      {topTab === 'engagement' && (
-        <div className="space-y-6 px-4 pb-10 pt-2 sm:px-6">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[18px] font-bold">Engagement breakdown</h2>
-            <span className="text-[13px] font-semibold text-[#65676B] dark:text-[#B0B3B8]">
-              Last {days} days
-            </span>
           </div>
-
-          <ComparisonBarRow
-            label="Post reactions"
-            value={ins?.currentReactions ?? 0}
-            maxValue={Math.max(
-              ins?.currentReactions ?? 0,
-              ins?.currentComments ?? 0,
-              ins?.currentStoryViews ?? 0,
-              1
-            )}
-          />
-          <ComparisonBarRow
-            label="Post comments"
-            value={ins?.currentComments ?? 0}
-            maxValue={Math.max(
-              ins?.currentReactions ?? 0,
-              ins?.currentComments ?? 0,
-              ins?.currentStoryViews ?? 0,
-              1
-            )}
-          />
-          <ComparisonBarRow
-            label="Story views"
-            value={ins?.currentStoryViews ?? 0}
-            maxValue={Math.max(
-              ins?.currentReactions ?? 0,
-              ins?.currentComments ?? 0,
-              ins?.currentStoryViews ?? 0,
-              1
-            )}
-          />
-          <ComparisonBarRow
-            label="Posts published"
-            value={ins?.currentPosts ?? 0}
-            maxValue={Math.max(ins?.currentPosts ?? 0, ins?.previousPosts ?? 0, 1)}
-          />
+          <button
+            type="button"
+            onClick={() => setMobileSidebarOpen(false)}
+            className="rounded-lg p-1 lg:hidden"
+          >
+            <X className="h-5 w-5" />
+          </button>
         </div>
-      )}
 
-      {/* ADMIN MODERATION TAB (admins & moderators only — all 12 real endpoints preserved) */}
-      {topTab === 'admin' && isAdmin && (
-        <div className="space-y-4 px-4 pb-10 pt-1 sm:px-6">
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-2 no-scrollbar border-b border-[#E4E6EB] dark:border-[#3E4042]">
-            {(
-              [
-                ['overview', 'Overview'],
-                ['users', 'Users'],
-                ['posts', 'Posts'],
-                ['comments', 'Comments'],
-                ['groups', 'Groups'],
-                ['pages', 'Pages'],
-                ['reports', 'Reports'],
-                ['media', 'Media'],
-                ['sponsored', 'Sponsored'],
-                ['settings', 'Settings'],
-                ['audit', 'Audit Logs'],
-              ] as const
-            ).map(([k, label]) => (
+        <nav className="flex-1 space-y-1 overflow-y-auto p-3">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = section === item.id;
+            return (
               <button
-                key={k}
+                key={item.id}
                 type="button"
-                onClick={() => setAdminTab(k)}
-                className={`shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-semibold transition-colors ${
-                  adminTab === k
-                    ? 'bg-[#0866FF] text-white'
-                    : 'bg-[#F0F2F5] text-[#65676B] hover:bg-[#E4E6EB] dark:bg-[#3A3B3C] dark:text-[#B0B3B8]'
+                onClick={() => {
+                  setSection(item.id);
+                  setMobileSidebarOpen(false);
+                }}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition ${
+                  active
+                    ? 'bg-[#E7F3FF] text-[#0866FF] dark:bg-[#0866FF]/20 dark:text-[#66A3FF]'
+                    : 'text-[#65676B] hover:bg-[#F0F2F5] hover:text-[#050505] dark:text-[#B0B3B8] dark:hover:bg-[#3A3B3C] dark:hover:text-white'
                 }`}
               >
-                {label}
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
               </button>
-            ))}
+            );
+          })}
+        </nav>
+
+        <div className="border-t border-[#E4E6EB] p-3 dark:border-[#3E4042]">
+          <button
+            type="button"
+            onClick={() => navigate('home')}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#CED0D4] bg-[#F7F8FA] py-2 text-sm font-semibold text-[#050505] hover:bg-[#E4E6EB] dark:border-[#3E4042] dark:bg-[#3A3B3C] dark:text-[#E4E6EB]"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to App
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Workspace */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-[#E4E6EB] bg-white/95 px-4 backdrop-blur-sm sm:px-6 dark:border-[#3E4042] dark:bg-[#242526]/95">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen(true)}
+              className="rounded-lg p-2 hover:bg-[#F0F2F5] lg:hidden dark:hover:bg-[#3A3B3C]"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <h1 className="text-lg font-bold">{activeNavMeta?.label || 'Admin Console'}</h1>
           </div>
 
-          {adminTab === 'overview' && overviewQuery.data && (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {Object.entries(overviewQuery.data.stats).map(([k, v]) => (
-                <div
-                  key={k}
-                  className="rounded-xl border border-[#E4E6EB] p-3.5 dark:border-[#3E4042]"
-                >
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[#65676B] dark:text-[#B0B3B8]">
-                    {k.replace(/([A-Z])/g, ' $1')}
-                  </p>
-                  <p className="mt-1 text-[21px] font-bold font-mono-tabular">
-                    {k === 'mediaBytes' ? `${(Number(v) / (1024 * 1024)).toFixed(1)} MB` : v}
-                  </p>
-                </div>
-              ))}
+          <div className="flex items-center gap-2.5">
+            <div
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+                wsConnected
+                  ? 'bg-green-100 text-green-800 dark:bg-green-950/40 dark:text-green-300'
+                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
+              }`}
+            >
+              <Radio className={`h-3.5 w-3.5 ${wsConnected ? 'animate-pulse' : ''}`} />
+              <span>{wsConnected ? 'Real-Time Live' : 'Reconnecting'}</span>
             </div>
-          )}
+            <button
+              type="button"
+              onClick={toggleDarkMode}
+              className="rounded-lg border border-[#CED0D4] p-2 hover:bg-[#F0F2F5] dark:border-[#3E4042] dark:hover:bg-[#3A3B3C]"
+              aria-label="Toggle dark mode"
+            >
+              {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+          </div>
+        </header>
 
-          {adminTab === 'users' && (
-            <div className="space-y-3">
-              <input
-                type="text"
-                value={userSearch}
-                onChange={(e) => setUserSearch(e.target.value)}
-                placeholder="Filter users by name, username, or email..."
-                className="w-full rounded-lg border border-[#CED0D4] bg-white px-3 py-2 text-sm dark:border-[#3E4042] dark:bg-[#3A3B3C]"
-              />
-              <div className="divide-y divide-[#E4E6EB] rounded-xl border border-[#E4E6EB] dark:divide-[#3E4042] dark:border-[#3E4042]">
-                {(usersQuery.data?.users || []).map((u) => (
-                  <div key={u.id} className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
-                    <div>
-                      <p className="font-semibold">
-                        {u.firstName} {u.lastName}{' '}
-                        <span className="text-[#65676B]">(@{u.username})</span>
-                      </p>
-                      <p className="text-xs text-[#65676B]">{u.email}</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <select
-                        value={u.role}
-                        onChange={(e) => updateUserMutation.mutate({ id: u.id, role: e.target.value })}
-                        className="rounded border border-[#CED0D4] px-2 py-1 text-xs dark:border-[#3E4042] dark:bg-[#3A3B3C]"
-                      >
-                        <option value="user">user</option>
-                        <option value="moderator">moderator</option>
-                        <option value="admin">admin</option>
-                      </select>
-                      <select
-                        value={u.status}
-                        onChange={(e) =>
-                          updateUserMutation.mutate({ id: u.id, status: e.target.value })
-                        }
-                        className="rounded border border-[#CED0D4] px-2 py-1 text-xs dark:border-[#3E4042] dark:bg-[#3A3B3C]"
-                      >
-                        <option value="active">active</option>
-                        <option value="suspended">suspended</option>
-                      </select>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {adminTab === 'posts' && (
-            <div className="divide-y divide-[#E4E6EB] rounded-xl border border-[#E4E6EB] dark:divide-[#3E4042] dark:border-[#3E4042]">
-              {(postsQuery.data?.posts || []).map((p) => (
-                <div key={p.id} className="flex items-center justify-between gap-3 p-3 text-sm">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium">{p.content || '(media post)'}</p>
-                    <p className="text-xs text-[#65676B]">
-                      Post #{p.id} · Author #{p.authorId} · {p.audience}
+        <main className="flex-1 p-4 sm:p-6">
+          {section === 'overview' && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                {[
+                  { label: 'Total Users', value: stats.totalUsers ?? 0 },
+                  { label: 'Online Now', value: stats.onlineUsersCount ?? 0 },
+                  { label: 'Posts / Videos / Reels', value: stats.totalPosts ?? 0 },
+                  { label: 'Pending Auto-Filter', value: stats.pendingModeration ?? 0 },
+                  { label: 'Open Reports', value: stats.openReports ?? 0 },
+                  { label: 'Active Filter Rules', value: stats.activeFilterRules ?? 0 },
+                  { label: 'Comments', value: stats.totalComments ?? 0 },
+                  { label: 'Media Assets', value: stats.mediaAssetsCount ?? 0 },
+                  { label: 'Admin Team', value: stats.adminTeamCount ?? 0 },
+                  { label: 'Suspended Users', value: stats.suspendedUsers ?? 0 },
+                ].map((kpi) => (
+                  <div
+                    key={kpi.label}
+                    className="rounded-xl border border-[#E4E6EB] bg-white p-4 dark:border-[#3E4042] dark:bg-[#242526]"
+                  >
+                    <p className="text-xs font-medium text-[#65676B] dark:text-[#B0B3B8]">
+                      {kpi.label}
+                    </p>
+                    <p className="mt-1 text-2xl font-bold font-mono-tabular">
+                      {formatCompactCount(kpi.value)}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => deletePostMutation.mutate(p.id)}
-                    className="rounded-md p-1.5 text-[#E41E3F] hover:bg-[#FFF0F2] dark:hover:bg-red-950/30"
-                    aria-label="Delete post"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
+                ))}
+              </div>
 
-          {adminTab === 'comments' && (
-            <div className="divide-y divide-[#E4E6EB] rounded-xl border border-[#E4E6EB] dark:divide-[#3E4042] dark:border-[#3E4042]">
-              {(commentsQuery.data?.comments || []).map((c) => (
-                <div key={c.id} className="flex items-center justify-between gap-3 p-3 text-sm">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate">{c.content}</p>
-                    <p className="text-xs text-[#65676B]">Comment #{c.id} · Post #{c.postId}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => deleteCommentMutation.mutate(c.id)}
-                    className="rounded-md p-1.5 text-[#E41E3F] hover:bg-[#FFF0F2]"
-                    aria-label="Delete comment"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+              <div className="rounded-xl border border-[#E4E6EB] bg-white p-4 dark:border-[#3E4042] dark:bg-[#242526]">
+                <div className="mb-3 flex items-center justify-between">
+                  <h2 className="text-sm font-bold uppercase tracking-wide text-[#65676B]">
+                    Real-Time Event Stream
+                  </h2>
+                  <span className="text-xs text-[#65676B]">Auto-updates via WebSocket</span>
                 </div>
-              ))}
-            </div>
-          )}
-
-          {adminTab === 'groups' && (
-            <div className="divide-y divide-[#E4E6EB] rounded-xl border border-[#E4E6EB] dark:divide-[#3E4042] dark:border-[#3E4042]">
-              {(groupsQuery.data?.groups || []).map((g) => (
-                <div key={g.id} className="flex items-center justify-between p-3 text-sm">
-                  <span>
-                    <strong>{g.name}</strong> ({g.privacy})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => deleteGroupMutation.mutate(g.id)}
-                    className="text-xs font-semibold text-[#E41E3F] hover:underline"
-                  >
-                    Delete
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {adminTab === 'pages' && (
-            <div className="divide-y divide-[#E4E6EB] rounded-xl border border-[#E4E6EB] dark:divide-[#3E4042] dark:border-[#3E4042]">
-              {(pagesQuery.data?.pages || []).map((p) => (
-                <div key={p.id} className="flex items-center justify-between p-3 text-sm">
-                  <span>
-                    <strong>{p.name}</strong> ({p.category})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => deletePageMutation.mutate(p.id)}
-                    className="text-xs font-semibold text-[#E41E3F] hover:underline"
-                  >
-                    Delete
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {adminTab === 'reports' && (
-            <div className="divide-y divide-[#E4E6EB] rounded-xl border border-[#E4E6EB] dark:divide-[#3E4042] dark:border-[#3E4042]">
-              {(reportsQuery.data?.reports || []).length === 0 ? (
-                <p className="p-4 text-sm text-[#65676B]">No reports queued.</p>
-              ) : (
-                (reportsQuery.data?.reports || []).map((r) => (
-                  <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
-                    <div>
-                      <p className="font-semibold">
-                        {r.targetType} #{r.targetId} — {r.reason}
-                      </p>
-                      {r.details && <p className="text-xs text-[#65676B]">{r.details}</p>}
-                      <p className="text-xs text-[#65676B]">Status: {r.status}</p>
-                    </div>
-                    {r.status === 'open' && (
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => resolveReportMutation.mutate({ id: r.id, status: 'resolved' })}
-                          className="rounded-md bg-[#0866FF] px-3 py-1 text-xs font-semibold text-white"
-                        >
-                          Resolve
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => resolveReportMutation.mutate({ id: r.id, status: 'dismissed' })}
-                          className="rounded-md bg-[#E4E6EB] px-3 py-1 text-xs font-semibold text-[#050505] dark:bg-[#3A3B3C] dark:text-[#E4E6EB]"
-                        >
-                          Dismiss
-                        </button>
+                {adminEvents.length === 0 ? (
+                  <p className="py-6 text-center text-sm text-[#65676B]">
+                    Listening for live activity (new posts, reels, comments, auto-filter triggers, reports)...
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#E4E6EB] dark:divide-[#3E4042]">
+                    {adminEvents.map((ev) => (
+                      <div key={ev.id} className="flex items-center justify-between py-2.5 text-sm">
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className={`h-2 w-2 rounded-full ${
+                              ev.severity === 'danger'
+                                ? 'bg-[#E41E3F]'
+                                : ev.severity === 'warning'
+                                  ? 'bg-amber-500'
+                                  : 'bg-[#0866FF]'
+                            }`}
+                          />
+                          <span className="font-mono text-xs font-semibold text-[#65676B]">
+                            {ev.event}
+                          </span>
+                          <span>{ev.summary}</span>
+                        </div>
+                        <span className="text-xs text-[#65676B]">
+                          {new Date(ev.createdAt).toLocaleTimeString()}
+                        </span>
                       </div>
-                    )}
+                    ))}
                   </div>
-                ))
-              )}
+                )}
+              </div>
             </div>
           )}
 
-          {adminTab === 'media' && (
-            <div className="divide-y divide-[#E4E6EB] rounded-xl border border-[#E4E6EB] dark:divide-[#3E4042] dark:border-[#3E4042]">
-              {(mediaQuery.data?.media || []).map((m) => (
-                <div key={m.id} className="flex items-center justify-between p-3 text-xs font-mono-tabular">
-                  <span>
-                    #{m.id} · {m.kind} · {m.mimeType} ({m.storageProvider})
-                  </span>
-                  <span>{(m.sizeBytes / 1024).toFixed(1)} KB</span>
+          {section === 'content' && (
+            <AdminDataTable
+              rows={postsQuery.data?.posts || []}
+              columns={postColumns}
+              isLoading={postsQuery.isLoading}
+              searchValue={contentSearch}
+              onSearchChange={(q) => {
+                setContentSearch(q);
+                setContentPage(1);
+              }}
+              searchPlaceholder="Search posts, videos, reels..."
+              selectable={hasPerm('content.delete')}
+              selectedIds={selectedPostIds}
+              onSelectionChange={setSelectedPostIds}
+              onRowClick={(row) => setInspectPost(row)}
+              page={contentPage}
+              onPageChange={setContentPage}
+              hasMore={(postsQuery.data?.posts.length || 0) >= 50}
+              filters={
+                <div className="flex flex-wrap items-center gap-2">
+                  {(['all', 'post', 'video', 'reel'] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => {
+                        setContentTypeFilter(t);
+                        setContentPage(1);
+                      }}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-bold uppercase ${
+                        contentTypeFilter === t
+                          ? 'bg-[#0866FF] text-white'
+                          : 'bg-[#F0F2F5] text-[#65676B] dark:bg-[#3A3B3C]'
+                      }`}
+                    >
+                      {t === 'all' ? 'All Content' : `${t}s`}
+                    </button>
+                  ))}
+                  <select
+                    value={contentModFilter}
+                    onChange={(e) => setContentModFilter(e.target.value)}
+                    className="rounded-lg border border-[#CED0D4] px-2.5 py-1 text-xs font-semibold dark:border-[#3E4042] dark:bg-[#3A3B3C]"
+                  >
+                    <option value="all">All Moderation</option>
+                    <option value="approved">Approved</option>
+                    <option value="flagged">Flagged</option>
+                    <option value="hidden">Hidden</option>
+                  </select>
                 </div>
-              ))}
-            </div>
-          )}
-
-          {adminTab === 'sponsored' && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 gap-2 rounded-xl border border-[#E4E6EB] p-3 sm:grid-cols-2 dark:border-[#3E4042]">
-                <input
-                  type="text"
-                  placeholder="Title"
-                  value={spTitle}
-                  onChange={(e) => setSpTitle(e.target.value)}
-                  className="rounded-lg border border-[#CED0D4] px-3 py-2 text-sm dark:border-[#3E4042] dark:bg-[#3A3B3C]"
-                />
-                <input
-                  type="text"
-                  placeholder="Subtitle"
-                  value={spSub}
-                  onChange={(e) => setSpSub(e.target.value)}
-                  className="rounded-lg border border-[#CED0D4] px-3 py-2 text-sm dark:border-[#3E4042] dark:bg-[#3A3B3C]"
-                />
-                <input
-                  type="url"
-                  placeholder="Target URL"
-                  value={spUrl}
-                  onChange={(e) => setSpUrl(e.target.value)}
-                  className="rounded-lg border border-[#CED0D4] px-3 py-2 text-sm dark:border-[#3E4042] dark:bg-[#3A3B3C]"
-                />
-                <input
-                  type="url"
-                  placeholder="Image URL"
-                  value={spImg}
-                  onChange={(e) => setSpImg(e.target.value)}
-                  className="rounded-lg border border-[#CED0D4] px-3 py-2 text-sm dark:border-[#3E4042] dark:bg-[#3A3B3C]"
-                />
+              }
+              bulkActions={
                 <button
                   type="button"
-                  disabled={!spTitle.trim() || createSponsoredMutation.isPending}
-                  onClick={() => createSponsoredMutation.mutate()}
-                  className="sm:col-span-2 rounded-lg bg-[#0866FF] py-2 text-sm font-semibold text-white disabled:opacity-50"
+                  onClick={() => {
+                    if (confirm(`Delete ${selectedPostIds.length} selected items?`)) {
+                      bulkDeletePostsMutation.mutate(selectedPostIds.map(Number));
+                    }
+                  }}
+                  className="rounded-md bg-[#E41E3F] px-2.5 py-1 text-xs font-bold text-white"
                 >
-                  Add sponsored item
+                  Delete Selected
                 </button>
-              </div>
-              <div className="divide-y divide-[#E4E6EB] rounded-xl border border-[#E4E6EB] dark:divide-[#3E4042] dark:border-[#3E4042]">
-                {(sponsoredQuery.data?.items || []).map((sp) => (
-                  <div key={sp.id} className="flex items-center justify-between p-3 text-sm">
-                    <span>
-                      <strong>{sp.title}</strong> — {sp.subtitle}
-                    </span>
+              }
+            />
+          )}
+
+          {section === 'comments' && (
+            <AdminDataTable
+              rows={commentsQuery.data?.comments || []}
+              columns={commentColumns}
+              isLoading={commentsQuery.isLoading}
+              searchValue={commentSearch}
+              onSearchChange={(q) => {
+                setCommentSearch(q);
+                setCommentPage(1);
+              }}
+              searchPlaceholder="Search comments..."
+              selectable={hasPerm('comments.delete')}
+              selectedIds={selectedCommentIds}
+              onSelectionChange={setSelectedCommentIds}
+              page={commentPage}
+              onPageChange={setCommentPage}
+              hasMore={(commentsQuery.data?.comments.length || 0) >= 50}
+              filters={
+                <select
+                  value={commentModFilter}
+                  onChange={(e) => setCommentModFilter(e.target.value)}
+                  className="rounded-lg border border-[#CED0D4] px-2.5 py-1 text-xs font-semibold dark:border-[#3E4042] dark:bg-[#3A3B3C]"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="approved">Approved</option>
+                  <option value="flagged">Flagged</option>
+                  <option value="hidden">Hidden</option>
+                </select>
+              }
+              bulkActions={
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (confirm(`Delete ${selectedCommentIds.length} selected comments?`)) {
+                      bulkDeleteCommentsMutation.mutate(selectedCommentIds.map(Number));
+                    }
+                  }}
+                  className="rounded-md bg-[#E41E3F] px-2.5 py-1 text-xs font-bold text-white"
+                >
+                  Delete Selected
+                </button>
+              }
+            />
+          )}
+
+          {section === 'media' && (
+            <AdminDataTable
+              rows={filteredMedia}
+              columns={mediaColumns}
+              isLoading={mediaQuery.isLoading}
+              searchValue={mediaSearch}
+              onSearchChange={setMediaSearch}
+              searchPlaceholder="Search media by owner or MIME..."
+              filters={
+                <select
+                  value={mediaKind}
+                  onChange={(e) => setMediaKind(e.target.value)}
+                  className="rounded-lg border border-[#CED0D4] px-2.5 py-1 text-xs font-semibold dark:border-[#3E4042] dark:bg-[#3A3B3C]"
+                >
+                  <option value="all">All Uploads</option>
+                  <option value="image">Images</option>
+                  <option value="video">Videos</option>
+                  <option value="file">Files</option>
+                </select>
+              }
+            />
+          )}
+
+          {section === 'filters' && (
+            <AdminAutoFilterPanel
+              canManageFilters={hasPerm('filters.manage')}
+              canManageQueue={hasPerm('moderation.manage')}
+            />
+          )}
+
+          {section === 'users' && (
+            <AdminDataTable
+              rows={usersQuery.data?.users || []}
+              columns={userColumns}
+              isLoading={usersQuery.isLoading}
+              searchValue={userSearch}
+              onSearchChange={(q) => {
+                setUserSearch(q);
+                setUserPage(1);
+              }}
+              searchPlaceholder="Search name, username, email..."
+              selectable={hasPerm('users.manage') || hasPerm('users.delete')}
+              selectedIds={selectedUserIds}
+              onSelectionChange={setSelectedUserIds}
+              page={userPage}
+              onPageChange={setUserPage}
+              hasMore={(usersQuery.data?.users.length || 0) >= 50}
+              filters={
+                <div className="flex flex-wrap gap-2">
+                  <select
+                    value={userRoleFilter}
+                    onChange={(e) => setUserRoleFilter(e.target.value)}
+                    className="rounded-lg border border-[#CED0D4] px-2.5 py-1 text-xs font-semibold dark:border-[#3E4042] dark:bg-[#3A3B3C]"
+                  >
+                    <option value="all">All Roles</option>
+                    <option value="user">User</option>
+                    <option value="moderator">Moderator</option>
+                    <option value="admin">Admin</option>
+                    <option value="super_admin">Main Admin</option>
+                  </select>
+                  <select
+                    value={userStatusFilter}
+                    onChange={(e) => setUserStatusFilter(e.target.value)}
+                    className="rounded-lg border border-[#CED0D4] px-2.5 py-1 text-xs font-semibold dark:border-[#3E4042] dark:bg-[#3A3B3C]"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="active">Active</option>
+                    <option value="suspended">Suspended</option>
+                    <option value="deleted">Deleted</option>
+                  </select>
+                </div>
+              }
+              bulkActions={
+                <div className="flex gap-1.5">
+                  {hasPerm('users.manage') && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          bulkUsersMutation.mutate({
+                            ids: selectedUserIds.map(Number),
+                            action: 'suspend',
+                          })
+                        }
+                        className="rounded-md bg-amber-600 px-2.5 py-1 text-xs font-bold text-white"
+                      >
+                        Suspend
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          bulkUsersMutation.mutate({
+                            ids: selectedUserIds.map(Number),
+                            action: 'activate',
+                          })
+                        }
+                        className="rounded-md bg-[#31A24C] px-2.5 py-1 text-xs font-bold text-white"
+                      >
+                        Activate
+                      </button>
+                    </>
+                  )}
+                  {hasPerm('users.delete') && (
                     <button
                       type="button"
-                      onClick={() => deleteSponsoredMutation.mutate(sp.id)}
-                      className="text-xs font-semibold text-[#E41E3F]"
+                      onClick={() => {
+                        if (confirm(`Delete ${selectedUserIds.length} selected users?`)) {
+                          bulkUsersMutation.mutate({
+                            ids: selectedUserIds.map(Number),
+                            action: 'delete',
+                          });
+                        }
+                      }}
+                      className="rounded-md bg-[#E41E3F] px-2.5 py-1 text-xs font-bold text-white"
                     >
-                      Remove
+                      Delete
                     </button>
-                  </div>
-                ))}
-              </div>
-            </div>
+                  )}
+                </div>
+              }
+            />
           )}
 
-          {adminTab === 'settings' && (
-            <div className="space-y-3">
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={siteNotice}
-                  onChange={(e) => setSiteNotice(e.target.value)}
-                  placeholder="Update site notice..."
-                  className="flex-1 rounded-lg border border-[#CED0D4] px-3 py-2 text-sm dark:border-[#3E4042] dark:bg-[#3A3B3C]"
+          {section === 'reports' && (
+            <AdminDataTable
+              rows={reportsQuery.data?.reports || []}
+              columns={reportColumns}
+              isLoading={reportsQuery.isLoading}
+              emptyMessage="No user reports queued."
+            />
+          )}
+
+          {section === 'team' && hasPerm('team.manage') && <AdminTeamManager />}
+
+          {section === 'communities' && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+              <div className="space-y-2">
+                <h3 className="text-sm font-bold uppercase text-[#65676B]">Groups</h3>
+                <AdminDataTable
+                  rows={groupsQuery.data?.groups || []}
+                  columns={[
+                    { key: 'name', label: 'Name', render: (g) => <span className="font-semibold">{g.name}</span> },
+                    { key: 'privacy', label: 'Privacy', render: (g) => <span className="text-xs">{g.privacy}</span> },
+                    {
+                      key: 'del',
+                      label: '',
+                      align: 'right',
+                      render: (g) => (
+                        <button
+                          type="button"
+                          onClick={() => deleteGroupMutation.mutate(g.id)}
+                          className="text-xs font-semibold text-[#E41E3F]"
+                        >
+                          Delete
+                        </button>
+                      ),
+                    },
+                  ]}
                 />
-                <button
-                  type="button"
-                  onClick={() => saveSettingMutation.mutate()}
-                  className="rounded-lg bg-[#0866FF] px-4 py-2 text-sm font-semibold text-white"
-                >
-                  Save
-                </button>
               </div>
-              <div className="divide-y divide-[#E4E6EB] rounded-xl border border-[#E4E6EB] dark:divide-[#3E4042] dark:border-[#3E4042]">
-                {(settingsQuery.data?.settings || []).map((s) => (
-                  <div key={s.key} className="flex justify-between p-3 text-xs">
-                    <span className="font-mono font-semibold">{s.key}</span>
-                    <span>{s.value}</span>
-                  </div>
-                ))}
+              <div className="space-y-2">
+                <h3 className="text-sm font-bold uppercase text-[#65676B]">Pages</h3>
+                <AdminDataTable
+                  rows={pagesQuery.data?.pages || []}
+                  columns={[
+                    { key: 'name', label: 'Name', render: (p) => <span className="font-semibold">{p.name}</span> },
+                    { key: 'cat', label: 'Category', render: (p) => <span className="text-xs">{p.category}</span> },
+                    {
+                      key: 'del',
+                      label: '',
+                      align: 'right',
+                      render: (p) => (
+                        <button
+                          type="button"
+                          onClick={() => deletePageMutation.mutate(p.id)}
+                          className="text-xs font-semibold text-[#E41E3F]"
+                        >
+                          Delete
+                        </button>
+                      ),
+                    },
+                  ]}
+                />
+              </div>
+              <div className="space-y-2">
+                <h3 className="text-sm font-bold uppercase text-[#65676B]">Marketplace</h3>
+                <AdminDataTable
+                  rows={listingsQuery.data?.listings || []}
+                  columns={[
+                    { key: 'title', label: 'Title', render: (l) => <span className="font-semibold">{l.title}</span> },
+                    { key: 'price', label: 'Price', render: (l) => <span className="text-xs">{l.price}</span> },
+                    {
+                      key: 'del',
+                      label: '',
+                      align: 'right',
+                      render: (l) => (
+                        <button
+                          type="button"
+                          onClick={() => deleteListingMutation.mutate(l.id)}
+                          className="text-xs font-semibold text-[#E41E3F]"
+                        >
+                          Delete
+                        </button>
+                      ),
+                    },
+                  ]}
+                />
               </div>
             </div>
           )}
 
-          {adminTab === 'audit' && (
-            <div className="divide-y divide-[#E4E6EB] rounded-xl border border-[#E4E6EB] dark:divide-[#3E4042] dark:border-[#3E4042]">
-              {(auditQuery.data?.logs || []).map((l) => (
-                <div key={l.id} className="flex items-center justify-between p-3 text-xs">
-                  <span>
-                    Actor #{l.actorId} · <strong>{l.action}</strong> ({l.targetType})
-                  </span>
-                  <span className="text-[#65676B]">{formatRelativeTime(l.createdAt)}</span>
+          {section === 'settings' && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <div className="space-y-3 rounded-xl border border-[#E4E6EB] bg-white p-4 dark:border-[#3E4042] dark:bg-[#242526]">
+                <h3 className="text-sm font-bold uppercase text-[#65676B]">Site Notice & Settings</h3>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={siteNotice}
+                    onChange={(e) => setSiteNotice(e.target.value)}
+                    placeholder="Update site notice..."
+                    className="flex-1 rounded-lg border border-[#CED0D4] px-3 py-2 text-sm dark:border-[#3E4042] dark:bg-[#3A3B3C]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => saveSettingMutation.mutate()}
+                    className="rounded-lg bg-[#0866FF] px-4 py-2 text-sm font-semibold text-white"
+                  >
+                    Save
+                  </button>
+                </div>
+                <div className="divide-y divide-[#E4E6EB] rounded-lg border border-[#E4E6EB] dark:divide-[#3E4042] dark:border-[#3E4042]">
+                  {Object.entries(settingsQuery.data?.settings || {}).map(([k, v]) => (
+                    <div key={k} className="flex justify-between p-2.5 text-xs">
+                      <span className="font-mono font-semibold">{k}</span>
+                      <span>{v}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-3 rounded-xl border border-[#E4E6EB] bg-white p-4 dark:border-[#3E4042] dark:bg-[#242526]">
+                <h3 className="text-sm font-bold uppercase text-[#65676B]">Sponsored Items</h3>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    placeholder="Title"
+                    value={spTitle}
+                    onChange={(e) => setSpTitle(e.target.value)}
+                    className="rounded-lg border border-[#CED0D4] px-3 py-2 text-sm dark:border-[#3E4042] dark:bg-[#3A3B3C]"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Subtitle"
+                    value={spSub}
+                    onChange={(e) => setSpSub(e.target.value)}
+                    className="rounded-lg border border-[#CED0D4] px-3 py-2 text-sm dark:border-[#3E4042] dark:bg-[#3A3B3C]"
+                  />
+                  <input
+                    type="url"
+                    placeholder="Target URL"
+                    value={spUrl}
+                    onChange={(e) => setSpUrl(e.target.value)}
+                    className="rounded-lg border border-[#CED0D4] px-3 py-2 text-sm dark:border-[#3E4042] dark:bg-[#3A3B3C]"
+                  />
+                  <input
+                    type="url"
+                    placeholder="Image URL"
+                    value={spImg}
+                    onChange={(e) => setSpImg(e.target.value)}
+                    className="rounded-lg border border-[#CED0D4] px-3 py-2 text-sm dark:border-[#3E4042] dark:bg-[#3A3B3C]"
+                  />
+                  <button
+                    type="button"
+                    disabled={!spTitle.trim() || createSponsoredMutation.isPending}
+                    onClick={() => createSponsoredMutation.mutate()}
+                    className="sm:col-span-2 rounded-lg bg-[#0866FF] py-2 text-sm font-semibold text-white disabled:opacity-50"
+                  >
+                    Add Sponsored Item
+                  </button>
+                </div>
+                <div className="divide-y divide-[#E4E6EB] rounded-lg border border-[#E4E6EB] dark:divide-[#3E4042] dark:border-[#3E4042]">
+                  {(sponsoredQuery.data?.items || []).map((sp) => (
+                    <div key={sp.id} className="flex items-center justify-between p-2.5 text-sm">
+                      <span>
+                        <strong>{sp.title}</strong> — {sp.subtitle}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => deleteSponsoredMutation.mutate(sp.id)}
+                        className="text-xs font-semibold text-[#E41E3F]"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {section === 'audit' && (
+            <AdminDataTable
+              rows={auditQuery.data?.logs || []}
+              columns={[
+                { key: 'id', label: 'ID', render: (l) => <span className="font-mono text-xs">#{l.id}</span> },
+                { key: 'actor', label: 'Actor', render: (l) => <span className="font-semibold">@{l.actorUsername}</span> },
+                { key: 'action', label: 'Action', render: (l) => <span className="font-mono text-xs">{l.action}</span> },
+                {
+                  key: 'target',
+                  label: 'Target',
+                  render: (l) => (
+                    <span className="text-xs text-[#65676B]">
+                      {l.targetType} {l.targetId ? `#${l.targetId}` : ''}
+                    </span>
+                  ),
+                },
+                {
+                  key: 'time',
+                  label: 'Time',
+                  sortable: true,
+                  sortValue: (l) => l.createdAt,
+                  render: (l) => <span className="text-xs text-[#65676B]">{formatRelativeTime(l.createdAt)}</span>,
+                },
+              ]}
+              isLoading={auditQuery.isLoading}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Content Inspection Slide-Over Drawer */}
+      {inspectPost && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/50" onClick={() => setInspectPost(null)}>
+          <div
+            className="flex h-full w-full max-w-md flex-col bg-white p-5 shadow-2xl dark:bg-[#242526]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#E4E6EB] pb-3 dark:border-[#3E4042]">
+              <div>
+                <p className="text-xs font-bold uppercase text-[#0866FF]">{inspectPost.contentKind}</p>
+                <h3 className="text-base font-bold">Inspect Content #{inspectPost.id}</h3>
+              </div>
+              <button type="button" onClick={() => setInspectPost(null)}>
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto py-4">
+              <div className="text-xs text-[#65676B]">
+                Author: <strong>{inspectPost.authorName}</strong> (@{inspectPost.authorUsername}) ·{' '}
+                {formatRelativeTime(inspectPost.createdAt)}
+              </div>
+              {inspectPost.content && (
+                <p className="whitespace-pre-wrap rounded-xl bg-[#F0F2F5] p-3 text-sm dark:bg-[#3A3B3C]">
+                  {inspectPost.content}
+                </p>
+              )}
+              {inspectPost.media.map((m) => (
+                <div key={m.id} className="overflow-hidden rounded-xl border border-[#E4E6EB] dark:border-[#3E4042]">
+                  {m.mediaType === 'video' ? (
+                    <video src={m.url} controls className="max-h-72 w-full bg-black" />
+                  ) : (
+                    <img src={m.url} alt="" className="max-h-72 w-full object-contain bg-black/5" />
+                  )}
                 </div>
               ))}
+              {inspectPost.moderationReason && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+                  <strong>Moderation Reason:</strong> {inspectPost.moderationReason}
+                </div>
+              )}
             </div>
-          )}
+
+            <div className="flex flex-wrap gap-2 border-t border-[#E4E6EB] pt-3 dark:border-[#3E4042]">
+              {hasPerm('moderation.manage') && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => modPostMutation.mutate({ id: inspectPost.id, moderationStatus: 'approved' })}
+                    className="flex-1 rounded-lg bg-[#31A24C] py-2 text-xs font-bold text-white"
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => modPostMutation.mutate({ id: inspectPost.id, moderationStatus: 'hidden' })}
+                    className="flex-1 rounded-lg bg-amber-600 py-2 text-xs font-bold text-white"
+                  >
+                    Hide
+                  </button>
+                </>
+              )}
+              {hasPerm('content.delete') && (
+                <button
+                  type="button"
+                  onClick={() => deletePostMutation.mutate(inspectPost.id)}
+                  className="flex-1 rounded-lg bg-[#E41E3F] py-2 text-xs font-bold text-white"
+                >
+                  Delete Permanently
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>
   );
 }
+
+export default AdminDashboardView;

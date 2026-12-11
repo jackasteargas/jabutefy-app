@@ -1,14 +1,19 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
 import multer from 'multer';
+import { z } from 'zod';
 import type { Express, Response } from 'express';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { mediaAssets } from '../db/schema.ts';
+import { createR2PresignedUpload, getStorageAdapter, isR2Configured } from './storage.ts';
 import { requireAuth, type AuthRequest } from './auth.ts';
 
-export const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
+export const UPLOADS_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'jabutefy-uploads')
+  : path.resolve(process.cwd(), 'uploads');
 if (!fs.existsSync(UPLOADS_DIR)) {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
@@ -142,19 +147,13 @@ export const uploadMiddleware = multer({
   },
 });
 
-export function isR2Configured(): boolean {
-  return Boolean(
-    process.env.R2_ACCOUNT_ID &&
-      process.env.R2_ACCESS_KEY_ID &&
-      process.env.R2_SECRET_ACCESS_KEY &&
-      process.env.R2_BUCKET_NAME
-  );
-}
+export { isR2Configured };
 
 export function registerMediaRoutes(app: Express) {
   app.get('/api/media/status', requireAuth, (_req: AuthRequest, res: Response) => {
+    const adapter = getStorageAdapter(UPLOADS_DIR);
     res.json({
-      provider: isR2Configured() ? 'cloudflare_r2' : 'local_vault',
+      provider: adapter.provider === 'r2' ? 'cloudflare_r2' : 'local_vault',
       r2Configured: isR2Configured(),
       streamConfigured: Boolean(
         process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_STREAM_API_TOKEN
@@ -162,6 +161,118 @@ export function registerMediaRoutes(app: Express) {
       maxFileSizeBytes: MAX_UPLOAD_BYTES,
       allowedMimeTypes: Array.from(ALLOWED_MIME_TYPES),
     });
+  });
+
+  app.post('/api/media/presign', requireAuth, async (req: AuthRequest, res: Response) => {
+    if (!req.currentUser) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    const schema = z.object({
+      filename: z.string().min(1).max(260),
+      mimeType: z.string().max(120).optional().default(''),
+      sizeBytes: z.number().int().positive().max(MAX_UPLOAD_BYTES),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid upload metadata or file exceeds 150MB limit' });
+    }
+
+    if (!isR2Configured()) {
+      return res.json({ mode: 'direct' });
+    }
+
+    const fakeFile = {
+      originalname: parsed.data.filename,
+      mimetype: parsed.data.mimeType,
+    } as Express.Multer.File;
+    const resolvedMime = resolveSafeMime(fakeFile);
+    if (!resolvedMime) {
+      return res.status(400).json({ error: 'Unsupported file type' });
+    }
+
+    const origExt = path.extname(parsed.data.filename || '').toLowerCase();
+    const ext =
+      (resolvedMime && MIME_TO_EXT[resolvedMime]) ||
+      (origExt && EXT_TO_MIME[origExt] ? origExt : '.bin');
+    const objectKey = `${req.currentUser.id}/${Date.now()}_${crypto.randomBytes(12).toString('hex')}${ext}`;
+
+    try {
+      const presigned = await createR2PresignedUpload(objectKey, resolvedMime);
+      if (!presigned) {
+        return res.json({ mode: 'direct' });
+      }
+      return res.json({
+        mode: 'r2_presigned',
+        uploadUrl: presigned.uploadUrl,
+        objectKey,
+        publicUrl: presigned.publicUrl,
+        resolvedMime,
+      });
+    } catch (err) {
+      console.error('Presign error:', err);
+      return res.status(500).json({ error: 'Failed to prepare direct upload' });
+    }
+  });
+
+  app.post('/api/media/complete', requireAuth, async (req: AuthRequest, res: Response) => {
+    if (!req.currentUser) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    const schema = z.object({
+      objectKey: z.string().min(3).max(400),
+      publicUrl: z.string().min(1).max(1000),
+      mimeType: z.string().min(1).max(120),
+      sizeBytes: z.number().int().positive().max(MAX_UPLOAD_BYTES),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid upload completion payload' });
+    }
+    if (!parsed.data.objectKey.startsWith(`${req.currentUser.id}/`)) {
+      return res.status(403).json({ error: 'Invalid object key prefix' });
+    }
+
+    const ext = path.extname(parsed.data.objectKey).toLowerCase();
+    const isVideoExt = ['.mp4', '.webm', '.mov', '.m4v', '.3gp', '.3g2', '.ogv', '.mkv'].includes(ext);
+    const isImageExt = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif', '.heic', '.heif'].includes(ext);
+    const kind =
+      parsed.data.mimeType.startsWith('video/') || isVideoExt
+        ? 'video'
+        : parsed.data.mimeType.startsWith('image/') || isImageExt
+          ? 'image'
+          : 'file';
+
+    try {
+      const [asset] = await db
+        .insert(mediaAssets)
+        .values({
+          ownerId: req.currentUser.id,
+          kind,
+          storageProvider: 'r2',
+          storageKey: parsed.data.objectKey,
+          url: parsed.data.publicUrl,
+          thumbnailUrl: kind === 'image' ? parsed.data.publicUrl : '',
+          mimeType: parsed.data.mimeType,
+          sizeBytes: parsed.data.sizeBytes,
+          processingStatus: 'ready',
+          visibility: 'public',
+        })
+        .returning();
+
+      return res.status(201).json({
+        id: asset.id,
+        kind: asset.kind,
+        url: asset.url,
+        thumbnailUrl: asset.thumbnailUrl,
+        mimeType: asset.mimeType,
+        sizeBytes: asset.sizeBytes,
+        storageProvider: asset.storageProvider,
+        processingStatus: asset.processingStatus,
+      });
+    } catch (err) {
+      console.error('Complete upload DB error:', err);
+      return res.status(500).json({ error: 'Failed to finalize uploaded media' });
+    }
   });
 
   app.post('/api/media/upload', requireAuth, (req: AuthRequest, res: Response) => {
@@ -194,15 +305,37 @@ export function registerMediaRoutes(app: Express) {
             ? 'image'
             : 'file';
 
-      const url = `/api/media/file/${file.filename}`;
+      const adapter = getStorageAdapter(UPLOADS_DIR);
+      const objectKey =
+        adapter.provider === 'r2' ? `${req.currentUser.id}/${file.filename}` : file.filename;
+
+      let storageProvider: string = adapter.provider;
+      let storageKey = objectKey;
+      let url = adapter.getPublicUrl(objectKey);
+
+      try {
+        const uploaded = await adapter.upload({
+          key: objectKey,
+          filePath: file.path,
+          contentType: resolvedMime,
+        });
+        storageProvider = uploaded.provider;
+        storageKey = uploaded.key;
+        url = uploaded.url;
+      } catch (uploadErr) {
+        console.error('Storage upload failed:', uploadErr);
+        await fs.promises.unlink(file.path).catch(() => {});
+        return res.status(500).json({ error: 'Failed to upload media to storage' });
+      }
+
       try {
         const [asset] = await db
           .insert(mediaAssets)
           .values({
             ownerId: req.currentUser.id,
             kind,
-            storageProvider: isR2Configured() ? 'r2' : 'local',
-            storageKey: file.filename,
+            storageProvider,
+            storageKey,
             url,
             thumbnailUrl: kind === 'image' ? url : '',
             mimeType: resolvedMime,

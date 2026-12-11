@@ -741,6 +741,19 @@ export function CreateView() {
     } catch {
       setErrorMsg('Could not save draft in browser storage.');
     }
+    void apiFetch('/api/drafts', {
+      method: 'PUT',
+      body: JSON.stringify({
+        mode: payload.mode,
+        title: payload.title,
+        content: payload.content,
+        audience: payload.audience,
+        location: payload.location,
+        feeling: payload.feeling,
+        linkUrl: payload.linkUrl,
+        mediaJson: JSON.stringify(payload.media || []),
+      }),
+    }).catch(() => {});
   };
 
   const clearSavedDraft = () => {
@@ -751,6 +764,9 @@ export function CreateView() {
       // ignore storage failures
     }
     setSavedDraft(null);
+    void apiFetch(`/api/drafts?mode=${encodeURIComponent(mode)}`, {
+      method: 'DELETE',
+    }).catch(() => {});
   };
 
   const restoreDraft = (draft: StoredDraft) => {
@@ -858,6 +874,9 @@ export function CreateView() {
         } catch {
           // ignore
         }
+        void apiFetch(`/api/drafts?mode=${encodeURIComponent(mode)}`, {
+          method: 'DELETE',
+        }).catch(() => {});
       }
       queryClient.invalidateQueries({ queryKey: ['feed'] });
       queryClient.invalidateQueries({ queryKey: ['trending-hashtags'] });

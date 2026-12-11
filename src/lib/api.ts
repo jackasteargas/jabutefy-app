@@ -38,16 +38,105 @@ export async function apiFetch<T = unknown>(
   }
 
   if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/api/auth/')) {
+      useAppStore.getState().openAuthModal('Sign in to continue');
+    }
     throw new ApiError(parsed?.error || `Request failed (${res.status})`, res.status);
   }
   return parsed as T;
 }
 
-export function uploadMediaWithProgress(
+export async function uploadMediaWithProgress(
   file: File,
   onProgress?: (pct: number) => void,
   signal?: AbortSignal
 ): Promise<{ id: number; kind: 'image' | 'video' | 'file'; url: string; mimeType: string }> {
+  if (signal?.aborted) {
+    throw new DOMException('Upload cancelled', 'AbortError');
+  }
+
+  // Try direct Cloudflare R2 presigned upload first (required for >4.5MB files on Vercel)
+  try {
+    const presign = await apiFetch<{
+      mode: 'r2_presigned' | 'direct';
+      uploadUrl?: string;
+      objectKey?: string;
+      publicUrl?: string;
+      resolvedMime?: string;
+    }>('/api/media/presign', {
+      method: 'POST',
+      body: JSON.stringify({
+        filename: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+      }),
+      signal,
+    });
+
+    if (presign.mode === 'r2_presigned' && presign.uploadUrl && presign.objectKey && presign.publicUrl && presign.resolvedMime) {
+      await new Promise<void>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        const cleanup = () => {
+          if (signal) signal.removeEventListener('abort', onAbort);
+        };
+        const onAbort = () => {
+          xhr.abort();
+          cleanup();
+          reject(new DOMException('Upload cancelled', 'AbortError'));
+        };
+        if (signal) {
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+        xhr.open('PUT', presign.uploadUrl!);
+        xhr.timeout = 300_000;
+        xhr.setRequestHeader('Content-Type', presign.resolvedMime!);
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable && onProgress) {
+            onProgress(Math.min(98, Math.round((ev.loaded / ev.total) * 100)));
+          }
+        };
+        xhr.onload = () => {
+          cleanup();
+          if (xhr.status >= 200 && xhr.status < 300) {
+            resolve();
+          } else {
+            reject(new Error(`Direct R2 upload failed (${xhr.status})`));
+          }
+        };
+        xhr.ontimeout = () => {
+          cleanup();
+          reject(new Error('Upload timed out. Check your connection and try again.'));
+        };
+        xhr.onerror = () => {
+          cleanup();
+          reject(new Error('Network error during direct storage upload (check R2 CORS)'));
+        };
+        xhr.send(file);
+      });
+
+      const completed = await apiFetch<{
+        id: number;
+        kind: 'image' | 'video' | 'file';
+        url: string;
+        mimeType: string;
+      }>('/api/media/complete', {
+        method: 'POST',
+        body: JSON.stringify({
+          objectKey: presign.objectKey,
+          publicUrl: presign.publicUrl,
+          mimeType: presign.resolvedMime,
+          sizeBytes: file.size,
+        }),
+        signal,
+      });
+      if (onProgress) onProgress(100);
+      return completed;
+    }
+  } catch (err) {
+    if ((err as DOMException)?.name === 'AbortError') throw err;
+    // Fall back to direct server upload if presign is unavailable
+  }
+
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(new DOMException('Upload cancelled', 'AbortError'));

@@ -3,9 +3,10 @@ import type { Express, Response } from 'express';
 import { eq, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/index.ts';
-import { users } from '../../db/schema.ts';
+import { userPreferences, users } from '../../db/schema.ts';
 import {
   hashPassword,
+  loadUserPermissions,
   verifyPassword,
   signSessionToken,
   requireAuth,
@@ -126,16 +127,17 @@ export function registerAuthRoutes(app: Express) {
           firstName: parsed.data.firstName.trim(),
           lastName: parsed.data.lastName.trim(),
           dateOfBirth: parsed.data.dateOfBirth ?? null,
-          role: isInitialAdmin ? 'admin' : 'user',
+          role: isInitialAdmin ? 'super_admin' : 'user',
           status: 'active',
           emailVerified: false,
         })
         .returning();
 
       const token = signSessionToken(created.id, created.uid);
+      const perms = await loadUserPermissions(created);
       return res.status(201).json({
         token,
-        user: sanitizeSelfUser(created),
+        user: { ...sanitizeSelfUser(created), ...perms },
       });
     } catch (err) {
       console.error('Registration failed:', err);
@@ -170,9 +172,10 @@ export function registerAuthRoutes(app: Express) {
 
       await db.update(users).set({ lastSeenAt: new Date() }).where(eq(users.id, user.id));
       const token = signSessionToken(user.id, user.uid);
+      const perms = await loadUserPermissions(user);
       return res.json({
         token,
-        user: sanitizeSelfUser(user),
+        user: { ...sanitizeSelfUser(user), ...perms },
       });
     } catch (err) {
       console.error('Login failed:', err);
@@ -180,18 +183,20 @@ export function registerAuthRoutes(app: Express) {
     }
   });
 
-  app.post('/api/auth/firebase-sync', requireAuth, async (req: AuthRequest, res: Response) => {
+  app.post('/api/auth/supabase-sync', requireAuth, async (req: AuthRequest, res: Response) => {
     if (!req.currentUser) {
       return res.status(401).json({ error: 'Unauthorized' });
     }
-    return res.json({ user: sanitizeSelfUser(req.currentUser) });
+    const perms = await loadUserPermissions(req.currentUser);
+    return res.json({ user: { ...sanitizeSelfUser(req.currentUser), ...perms } });
   });
 
   app.get('/api/auth/me', requireAuth, async (req: AuthRequest, res: Response) => {
     if (!req.currentUser) {
       return res.status(401).json({ error: 'Unauthorized' });
     }
-    return res.json({ user: sanitizeSelfUser(req.currentUser) });
+    const perms = await loadUserPermissions(req.currentUser);
+    return res.json({ user: { ...sanitizeSelfUser(req.currentUser), ...perms } });
   });
 
   app.patch('/api/auth/me', requireAuth, async (req: AuthRequest, res: Response) => {
@@ -298,6 +303,59 @@ export function registerAuthRoutes(app: Express) {
       return res.json({ success: true });
     } catch {
       return res.status(500).json({ error: 'Failed to delete account' });
+    }
+  });
+
+  app.get('/api/auth/preferences', requireAuth, async (req: AuthRequest, res: Response) => {
+    if (!req.currentUser) return res.status(401).json({ error: 'Unauthorized' });
+    try {
+      const rows = await db
+        .select()
+        .from(userPreferences)
+        .where(eq(userPreferences.userId, req.currentUser.id))
+        .limit(1);
+      return res.json({ preferences: rows[0] || null });
+    } catch {
+      return res.status(500).json({ error: 'Failed to load preferences' });
+    }
+  });
+
+  app.patch('/api/auth/preferences', requireAuth, async (req: AuthRequest, res: Response) => {
+    if (!req.currentUser) return res.status(401).json({ error: 'Unauthorized' });
+    const schema = z.object({
+      darkMode: z.boolean().optional(),
+      playbackSpeed: z.string().max(10).optional(),
+      preferredQuality: z.string().max(16).optional(),
+      autoplay: z.boolean().optional(),
+      ambientMode: z.boolean().optional(),
+      subtitlesEnabled: z.boolean().optional(),
+      subtitleLang: z.string().max(32).optional(),
+      volume: z.string().max(16).optional(),
+      muted: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid preferences payload' });
+    }
+    try {
+      const [updated] = await db
+        .insert(userPreferences)
+        .values({
+          userId: req.currentUser.id,
+          ...parsed.data,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: userPreferences.userId,
+          set: {
+            ...parsed.data,
+            updatedAt: new Date(),
+          },
+        })
+        .returning();
+      return res.json({ preferences: updated });
+    } catch {
+      return res.status(500).json({ error: 'Failed to save preferences' });
     }
   });
 }

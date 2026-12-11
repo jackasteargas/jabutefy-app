@@ -46,6 +46,8 @@ import { CommentThread, type ThreadComment } from './ui/CommentThread';
 import { SaveToPlaylistModal, type UserPlaylistSummary } from './video/SaveToPlaylistModal';
 import { WatchCommentsSheet } from './video/WatchCommentsSheet';
 import { QueueDrawerModal } from './video/QueueDrawerModal';
+
+const viewedVideoIdsInSession = new Set<number>();
 import { prefetchMediaToCache } from '../lib/mediaCache';
 import {
   deleteOfflineDownload,
@@ -305,25 +307,30 @@ function YouTubeWatchView({
     scrollPaneRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   }, [post.id, post.myReaction, post.totalReactions, post.isSaved, post.viewCount]);
 
-  // Record a genuine view in PostgreSQL after 1.8s of watching (once per opened session)
-  useEffect(() => {
+  // Record a genuine view in PostgreSQL only after 2s of active playback
+  const recordRealView = useCallback(() => {
     if (!isOnline) return;
-    const viewKey = `jabutefy_viewed_${post.id}`;
-    if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(viewKey)) {
+    if (viewedVideoIdsInSession.has(post.id)) {
       return;
     }
-    const t = window.setTimeout(() => {
-      if (typeof sessionStorage !== 'undefined') {
-        sessionStorage.setItem(viewKey, '1');
-      }
-      apiFetch<{ viewCount: number }>(`/api/posts/${post.id}/view`, { method: 'POST' })
-        .then((res) => {
-          setLocalViews(res.viewCount);
-          queryClient.invalidateQueries({ queryKey: ['feed'] });
-        })
-        .catch(() => {});
-    }, 1800);
-    return () => window.clearTimeout(t);
+    viewedVideoIdsInSession.add(post.id);
+    apiFetch<{ viewCount: number }>(`/api/posts/${post.id}/view`, { method: 'POST' })
+      .then((res) => {
+        setLocalViews(res.viewCount);
+        queryClient.setQueriesData({ queryKey: ['feed'] }, (old: any) => {
+          if (!old || !Array.isArray(old.posts)) return old;
+          return {
+            ...old,
+            posts: old.posts.map((p: any) =>
+              p.id === post.id ? { ...p, viewCount: res.viewCount } : p
+            ),
+          };
+        });
+        queryClient.invalidateQueries({ queryKey: ['video-recommendations'] });
+      })
+      .catch(() => {
+        viewedVideoIdsInSession.delete(post.id);
+      });
   }, [post.id, isOnline, queryClient]);
 
   // Backend recommendation query with infinite pagination
@@ -826,6 +833,7 @@ function YouTubeWatchView({
               onNext={() => jumpToQueueOffset(1)}
               onBack={onBack}
               onMinimize={onMinimize}
+              onRealView={recordRealView}
               onProgressTick={handleProgressTick}
               onEnded={(autoplayEnabled) => {
                 if (autoplayEnabled && hasNext) {
@@ -891,9 +899,13 @@ function YouTubeWatchView({
 
               <button
                 type="button"
-                disabled={isOwnVideo || !user || followMutation.isPending}
+                disabled={isOwnVideo || followMutation.isPending}
                 onClick={() => {
-                  if (!isOwnVideo && user) {
+                  if (!user) {
+                    useAppStore.getState().openAuthModal('Sign in to follow creators');
+                    return;
+                  }
+                  if (!isOwnVideo) {
                     followMutation.mutate();
                   }
                 }}
@@ -915,8 +927,13 @@ function YouTubeWatchView({
                 {/* 1. LOVE + likes count next to icon */}
                 <button
                   type="button"
-                  disabled={!user}
-                  onClick={() => reactMutation.mutate()}
+                  onClick={() => {
+                    if (!user) {
+                      useAppStore.getState().openAuthModal('Sign in to like videos');
+                      return;
+                    }
+                    reactMutation.mutate();
+                  }}
                   aria-label={localReaction ? 'Remove love' : 'Love video'}
                   title={localReaction ? 'Loved' : 'Love'}
                   className={`flex flex-1 items-center justify-center gap-1.5 rounded-full bg-transparent py-2 transition-all active:scale-95 hover:bg-black/5 dark:hover:bg-white/10 ${
@@ -1011,8 +1028,13 @@ function YouTubeWatchView({
                 {/* 4. SAVE (icon only) */}
                 <button
                   type="button"
-                  disabled={!user}
-                  onClick={() => setSaveModalOpen(true)}
+                  onClick={() => {
+                    if (!user) {
+                      useAppStore.getState().openAuthModal('Sign in to save videos');
+                      return;
+                    }
+                    setSaveModalOpen(true);
+                  }}
                   aria-label="Save video to playlist"
                   title="Save to playlist"
                   className={`flex flex-1 items-center justify-center rounded-full bg-transparent py-2 transition-colors active:scale-95 hover:bg-black/5 dark:hover:bg-white/10 ${
@@ -1392,19 +1414,11 @@ function ReelSlide({
     return () => window.clearTimeout(t);
   }, [shouldPreload, isActive, mediaUrl]);
 
-  // Record a genuine view after 1.5s watching active reel
+  // Record a genuine view only after active reel playback reaches 1.5s
+  const reelViewRecordedRef = useRef(false);
   useEffect(() => {
-    if (!isActive) return;
-    const viewKey = `jabutefy_viewed_${post.id}`;
-    if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(viewKey)) {
-      return;
-    }
-    const t = window.setTimeout(() => {
-      if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(viewKey, '1');
-      apiFetch(`/api/posts/${post.id}/view`, { method: 'POST' }).catch(() => {});
-    }, 1500);
-    return () => window.clearTimeout(t);
-  }, [isActive, post.id]);
+    reelViewRecordedRef.current = false;
+  }, [post.id]);
 
   useEffect(() => {
     const v = videoRef.current;
@@ -1611,6 +1625,28 @@ function ReelSlide({
               setCurrentTimeSec(v.currentTime);
               setProgress((v.currentTime / v.duration) * 100);
             }
+            if (isActive && !v.paused && !v.ended && v.currentTime >= 1.5 && !reelViewRecordedRef.current) {
+              reelViewRecordedRef.current = true;
+              if (!viewedVideoIdsInSession.has(post.id)) {
+                viewedVideoIdsInSession.add(post.id);
+                apiFetch<{ viewCount: number }>(`/api/posts/${post.id}/view`, { method: 'POST' })
+                  .then((res) => {
+                    queryClient.setQueriesData({ queryKey: ['feed'] }, (old: any) => {
+                      if (!old || !Array.isArray(old.posts)) return old;
+                      return {
+                        ...old,
+                        posts: old.posts.map((p: any) =>
+                          p.id === post.id ? { ...p, viewCount: res.viewCount } : p
+                        ),
+                      };
+                    });
+                    queryClient.invalidateQueries({ queryKey: ['video-recommendations'] });
+                  })
+                  .catch(() => {
+                    viewedVideoIdsInSession.delete(post.id);
+                  });
+              }
+            }
           }}
           className="h-full w-full bg-black object-cover"
         />
@@ -1761,11 +1797,17 @@ function ReelSlide({
                 className="h-11 w-11"
               />
             </button>
-            {user && !isOwnReel && (
+            {!isOwnReel && (
               <button
                 type="button"
                 disabled={followMutation.isPending}
-                onClick={() => followMutation.mutate()}
+                onClick={() => {
+                  if (!user) {
+                    useAppStore.getState().openAuthModal('Sign in to follow creators');
+                    return;
+                  }
+                  followMutation.mutate();
+                }}
                 aria-label={isFollowing ? `Following ${post.author.fullName}` : `Follow ${post.author.fullName}`}
                 title={isFollowing ? 'Following' : 'Follow'}
                 className={`absolute -bottom-2 left-1/2 flex h-5 w-5 -translate-x-1/2 items-center justify-center rounded-full shadow-md transition-transform active:scale-90 ${
@@ -1786,8 +1828,13 @@ function ReelSlide({
           {/* 2. Heart Like + Count */}
           <button
             type="button"
-            disabled={!user}
-            onClick={() => reactMutation.mutate(localReaction || 'love')}
+            onClick={() => {
+              if (!user) {
+                useAppStore.getState().openAuthModal('Sign in to like reels');
+                return;
+              }
+              reactMutation.mutate(localReaction || 'love');
+            }}
             aria-label={localReaction ? 'Unlike reel' : 'Like reel'}
             className="flex flex-col items-center gap-0.5 transition-transform active:scale-90"
           >
@@ -1819,8 +1866,13 @@ function ReelSlide({
           {/* 4. Bookmark / Save (Icon-only) */}
           <button
             type="button"
-            disabled={!user}
-            onClick={() => saveMutation.mutate()}
+            onClick={() => {
+              if (!user) {
+                useAppStore.getState().openAuthModal('Sign in to save reels');
+                return;
+              }
+              saveMutation.mutate();
+            }}
             aria-label={localSaved ? 'Remove bookmark' : 'Save reel'}
             title={localSaved ? 'Saved' : 'Save'}
             className={`flex flex-col items-center transition-transform active:scale-90 ${

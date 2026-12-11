@@ -89,6 +89,8 @@ export interface PostItem {
 }
 
 
+const viewedPostIdsInSession = new Set<number>();
+
 const REACTIONS: Array<{
   type: 'like' | 'love' | 'care' | 'haha' | 'wow' | 'sad' | 'angry';
   label: string;
@@ -196,7 +198,16 @@ export function PostCard({
 }) {
   const user = useAppStore((s) => s.user);
   const navigate = useAppStore((s) => s.navigate);
+  const openAuthModal = useAppStore((s) => s.openAuthModal);
   const queryClient = useQueryClient();
+
+  const requireUser = (reason: string) => {
+    if (!user) {
+      openAuthModal(reason);
+      return false;
+    }
+    return true;
+  };
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -225,6 +236,35 @@ export function PostCard({
   const [localTotal, setLocalTotal] = useState(post.totalReactions);
   const [localCounts, setLocalCounts] = useState(post.reactionCounts);
   const [localSaved, setLocalSaved] = useState(post.isSaved);
+  const [localViews, setLocalViews] = useState(post.viewCount ?? 0);
+
+  React.useEffect(() => {
+    setLocalViews(post.viewCount ?? 0);
+  }, [post.viewCount]);
+
+  const recordRealView = () => {
+    if (viewedPostIdsInSession.has(post.id)) {
+      return;
+    }
+    viewedPostIdsInSession.add(post.id);
+    apiFetch<{ viewCount: number }>(`/api/posts/${post.id}/view`, { method: 'POST' })
+      .then((res) => {
+        setLocalViews(res.viewCount);
+        queryClient.setQueriesData({ queryKey: ['feed'] }, (old: any) => {
+          if (!old || !Array.isArray(old.posts)) return old;
+          return {
+            ...old,
+            posts: old.posts.map((p: any) =>
+              p.id === post.id ? { ...p, viewCount: res.viewCount } : p
+            ),
+          };
+        });
+        queryClient.invalidateQueries({ queryKey: ['video-recommendations'] });
+      })
+      .catch(() => {
+        viewedPostIdsInSession.delete(post.id);
+      });
+  };
   const [likeBurstKey, setLikeBurstKey] = useState(0);
   const feedVideoStateRef = React.useRef<{ currentTime: number; paused: boolean; muted: boolean }>({
     currentTime: 0,
@@ -289,9 +329,36 @@ export function PostCard({
         { method: 'POST', body: JSON.stringify({ type }) }
       ),
     onMutate: (type: string) => {
-      const togglingOff = localReaction === type;
+      const prevReaction = localReaction;
+      const prevTotal = localTotal;
+      const prevCounts = { ...localCounts };
+      const togglingOff = prevReaction === type;
+      const nextReaction = togglingOff ? null : type;
+      const nextCounts = { ...prevCounts };
+      if (prevReaction) {
+        nextCounts[prevReaction] = Math.max(0, (nextCounts[prevReaction] || 1) - 1);
+      }
       if (!togglingOff) {
+        nextCounts[type] = (nextCounts[type] || 0) + 1;
         setLikeBurstKey((k) => k + 1);
+      }
+      const nextTotal = togglingOff
+        ? Math.max(0, prevTotal - 1)
+        : prevReaction
+          ? prevTotal
+          : prevTotal + 1;
+
+      setLocalReaction(nextReaction);
+      setLocalTotal(nextTotal);
+      setLocalCounts(nextCounts);
+      setPickerOpen(false);
+      return { prevReaction, prevTotal, prevCounts };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx) {
+        setLocalReaction(ctx.prevReaction);
+        setLocalTotal(ctx.prevTotal);
+        setLocalCounts(ctx.prevCounts);
       }
     },
     onSuccess: (data) => {
@@ -471,7 +538,10 @@ export function PostCard({
                   <button
                     type="button"
                     disabled={followMutation.isPending}
-                    onClick={() => followMutation.mutate()}
+                    onClick={() => {
+                      if (!requireUser('Sign in to follow people')) return;
+                      followMutation.mutate();
+                    }}
                     className={`text-[13px] font-semibold transition-colors ${
                       localFollowStatus === 'friends' || localFollowStatus === 'outgoing'
                         ? 'text-[#65676B] hover:text-[#050505] dark:text-[#B0B3B8] dark:hover:text-[#E4E6EB]'
@@ -547,7 +617,10 @@ export function PostCard({
           {!isAuthor && user && (
             <button
               type="button"
-              onClick={() => hideMutation.mutate()}
+              onClick={() => {
+                if (!requireUser('Sign in to hide posts')) return;
+                hideMutation.mutate();
+              }}
               aria-label="Hide post"
               title="Hide post"
               className="flex h-9 w-9 items-center justify-center rounded-full text-[#65676B] transition-colors hover:bg-[#F0F2F5] dark:text-[#B0B3B8] dark:hover:bg-[#3A3B3C]"
@@ -561,6 +634,7 @@ export function PostCard({
               <button
                 type="button"
                 onClick={() => {
+                  if (!requireUser('Sign in to save posts')) return;
                   saveMutation.mutate();
                   setMenuOpen(false);
                 }}
@@ -585,6 +659,7 @@ export function PostCard({
                 <button
                   type="button"
                   onClick={() => {
+                    if (!requireUser('Sign in to hide posts')) return;
                     hideMutation.mutate();
                     setMenuOpen(false);
                   }}
@@ -624,6 +699,7 @@ export function PostCard({
                 <button
                   type="button"
                   onClick={() => {
+                    if (!requireUser('Sign in to report posts')) return;
                     setReportOpen(true);
                     setMenuOpen(false);
                   }}
@@ -679,6 +755,7 @@ export function PostCard({
         <FeedMediaCarousel
           media={post.media}
           videoStateRef={feedVideoStateRef}
+          onVideoRealView={recordRealView}
           onOpenLightbox={(idx) => setLightboxIndex(idx)}
           onOpenVideo={(item) =>
             navigate('video', {
@@ -690,6 +767,7 @@ export function PostCard({
             if (user) {
               setLikeBurstKey((k) => k + 1);
               if (localReaction !== 'love') {
+                if (!requireUser('Sign in to react to posts')) return;
                 reactMutation.mutate('love');
               }
             }
@@ -756,28 +834,13 @@ export function PostCard({
         </div>
       )}
 
-      {/* Compact Reaction & Comment Summary Row when reactions or comments exist */}
-      {(localTotal > 0 || post.commentCount > 0) && (
-        <div className="flex items-center justify-between px-3.5 pt-2 text-[12px] text-[#65676B] dark:text-[#B0B3B8] sm:px-4">
-          {localTotal > 0 ? (
-            <div className="flex items-center gap-1.5">
-              {topReactions.length > 0 && (
-                <span className="flex items-center -space-x-1">
-                  {topReactions.map(([type]) => (
-                    <ReactionBadge key={type} type={type} size="xs" />
-                  ))}
-                </span>
-              )}
-              <span className="font-mono-tabular">
-                {localReaction && localTotal === 1
-                  ? 'You'
-                  : localReaction
-                    ? `You and ${formatCompactCount(localTotal - 1)} others`
-                    : formatCompactCount(localTotal)}
-              </span>
-            </div>
-          ) : (
-            <span />
+      {/* Compact View & Comment Summary Row */}
+      {(post.commentCount > 0 || (localViews > 0 && post.media.some((m) => m.mediaType === 'video'))) && (
+        <div className="flex items-center justify-end gap-3 px-3.5 pt-2 text-[12px] text-[#65676B] dark:text-[#B0B3B8] sm:px-4">
+          {localViews > 0 && post.media.some((m) => m.mediaType === 'video') && (
+            <span className="font-mono-tabular">
+              {formatCompactCount(localViews)} {localViews === 1 ? 'view' : 'views'}
+            </span>
           )}
           {post.commentCount > 0 && (
             <button
@@ -806,7 +869,10 @@ export function PostCard({
                   key={r.type}
                   type="button"
                   title={r.label}
-                  onClick={() => reactMutation.mutate(r.type)}
+                  onClick={() => {
+                    if (!requireUser('Sign in to react to posts')) return;
+                    reactMutation.mutate(r.type);
+                  }}
                   className="flex h-9 w-9 items-center justify-center rounded-full text-[22px] transition-transform duration-150 hover:-translate-y-1 hover:scale-125"
                 >
                   {r.emoji}
@@ -816,11 +882,13 @@ export function PostCard({
           )}
           <button
             type="button"
-            disabled={!user}
-            onClick={() => reactMutation.mutate(localReaction || 'love')}
+            onClick={() => {
+              if (!requireUser('Sign in to react to posts')) return;
+              reactMutation.mutate(localReaction || 'love');
+            }}
             aria-label={localReaction ? 'Unlike post' : 'Like post'}
             title={localReaction ? 'Unlike' : 'Like'}
-            className={`flex min-h-[42px] w-full items-center justify-center rounded-lg px-2 py-1.5 transition-colors active:scale-95 hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C]/60 ${
+            className={`flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 transition-transform duration-100 active:scale-95 hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C]/60 ${
               localReaction
                 ? 'text-[#F33E58]'
                 : 'text-[#4B5563] hover:text-[#050505] dark:text-[#B0B3B8] dark:hover:text-[#E4E6EB]'
@@ -831,6 +899,11 @@ export function PostCard({
               burstKey={likeBurstKey}
               className="h-[20px] w-[20px]"
             />
+            {localTotal > 0 && (
+              <span className="text-[13px] font-semibold font-mono-tabular">
+                {formatCompactCount(localTotal)}
+              </span>
+            )}
           </button>
         </div>
 
@@ -850,8 +923,10 @@ export function PostCard({
 
         <button
           type="button"
-          disabled={!user}
-          onClick={() => setShareOpen(true)}
+          onClick={() => {
+            if (!requireUser('Sign in to share posts')) return;
+            setShareOpen(true);
+          }}
           aria-label="Share post"
           title="Share"
           className="flex min-h-[42px] w-full items-center justify-center rounded-lg px-2 py-1.5 text-[#4B5563] transition-colors active:scale-95 hover:bg-[#F0F2F5] hover:text-[#050505] dark:text-[#B0B3B8] dark:hover:bg-[#3A3B3C]/60 dark:hover:text-[#E4E6EB]"
@@ -861,8 +936,10 @@ export function PostCard({
 
         <button
           type="button"
-          disabled={!user}
-          onClick={() => saveMutation.mutate()}
+          onClick={() => {
+            if (!requireUser('Sign in to save posts')) return;
+            saveMutation.mutate();
+          }}
           aria-label={localSaved ? 'Remove bookmark' : 'Save post'}
           title={localSaved ? 'Saved' : 'Save'}
           className={`flex min-h-[42px] w-full items-center justify-center rounded-lg px-2 py-1.5 transition-colors active:scale-95 hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C]/60 ${
@@ -939,7 +1016,10 @@ export function PostCard({
                         <button
                           type="button"
                           disabled={followMutation.isPending}
-                          onClick={() => followMutation.mutate()}
+                          onClick={() => {
+                      if (!requireUser('Sign in to follow people')) return;
+                      followMutation.mutate();
+                    }}
                           className={`shrink-0 text-[12.5px] font-semibold ${
                             localFollowStatus === 'friends' || localFollowStatus === 'outgoing'
                               ? 'text-[#65676B] dark:text-[#B0B3B8]'
@@ -1012,11 +1092,13 @@ export function PostCard({
                 <div className="grid flex-1 grid-cols-4 gap-1">
                   <button
                     type="button"
-                    disabled={!user}
-                    onClick={() => reactMutation.mutate(localReaction || 'love')}
+                    onClick={() => {
+                      if (!requireUser('Sign in to react to posts')) return;
+                      reactMutation.mutate(localReaction || 'love');
+                    }}
                     aria-label={localReaction ? 'Unlike' : 'Like'}
                     title={localReaction ? 'Unlike' : 'Like'}
-                    className={`flex h-9 items-center justify-center rounded-lg transition-colors active:scale-95 hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C]/60 ${
+                    className={`flex h-9 items-center justify-center gap-1.5 rounded-lg transition-transform duration-100 active:scale-95 hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C]/60 ${
                       localReaction ? 'text-[#F33E58]' : 'text-[#4B5563] dark:text-[#B0B3B8]'
                     }`}
                   >
@@ -1025,6 +1107,11 @@ export function PostCard({
                       burstKey={likeBurstKey}
                       className="h-[19px] w-[19px]"
                     />
+                    {localTotal > 0 && (
+                      <span className="text-[12.5px] font-semibold font-mono-tabular">
+                        {formatCompactCount(localTotal)}
+                      </span>
+                    )}
                   </button>
                   <button
                     type="button"
@@ -1037,8 +1124,10 @@ export function PostCard({
                   </button>
                   <button
                     type="button"
-                    disabled={!user}
-                    onClick={() => setShareOpen(true)}
+                    onClick={() => {
+                      if (!requireUser('Sign in to share posts')) return;
+                      setShareOpen(true);
+                    }}
                     aria-label="Share"
                     title="Share"
                     className="flex h-9 items-center justify-center rounded-lg text-[#4B5563] hover:bg-[#F0F2F5] dark:text-[#B0B3B8] dark:hover:bg-[#3A3B3C]/60"
@@ -1047,8 +1136,10 @@ export function PostCard({
                   </button>
                   <button
                     type="button"
-                    disabled={!user}
-                    onClick={() => saveMutation.mutate()}
+                    onClick={() => {
+                      if (!requireUser('Sign in to save posts')) return;
+                      saveMutation.mutate();
+                    }}
                     aria-label={localSaved ? 'Remove bookmark' : 'Save post'}
                     title={localSaved ? 'Saved' : 'Save'}
                     className={`flex h-9 items-center justify-center rounded-lg hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C]/60 ${
@@ -1124,8 +1215,14 @@ export function PostCard({
         commentsLoading={commentsQuery.isLoading}
         isSubmittingComment={addCommentMutation.isPending}
         currentUser={user}
-        onToggleLove={() => reactMutation.mutate(localReaction || 'love')}
-        onToggleSave={() => saveMutation.mutate()}
+        onToggleLove={() => {
+          if (!requireUser('Sign in to react to posts')) return;
+          reactMutation.mutate(localReaction || 'love');
+        }}
+        onToggleSave={() => {
+          if (!requireUser('Sign in to save posts')) return;
+          saveMutation.mutate();
+        }}
         onOpenShare={() => setShareOpen(true)}
         onNavigateProfile={(uname) => navigate('profile', { username: uname })}
         onAddComment={(content, parentId) => addCommentMutation.mutate({ content, parentId })}

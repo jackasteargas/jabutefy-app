@@ -22,9 +22,8 @@ export function PostComposer({
   const user = useAppStore((s) => s.user);
   const navigate = useAppStore((s) => s.navigate);
   const openCreate = useAppStore((s) => s.openCreate);
+  const openAuthModal = useAppStore((s) => s.openAuthModal);
   const quickMediaRef = useRef<HTMLInputElement>(null);
-
-  if (!user) return null;
 
   const isScoped = Boolean(groupId || pageId || eventId);
   const baseContext = {
@@ -58,10 +57,16 @@ export function PostComposer({
         <div className="flex items-center gap-2.5">
           <button
             type="button"
-            onClick={() => navigate('profile', { username: user.username })}
+            onClick={() => {
+              if (!user) {
+                openAuthModal('Sign in to view your profile');
+                return;
+              }
+              navigate('profile', { username: user.username });
+            }}
             className="shrink-0"
           >
-            <Avatar src={user.avatarUrl} name={user.fullName} size="md" />
+            <Avatar src={user?.avatarUrl} name={user?.fullName || 'Guest'} size="md" />
           </button>
           <button
             id={triggerId}
@@ -73,7 +78,13 @@ export function PostComposer({
           </button>
           <button
             type="button"
-            onClick={() => quickMediaRef.current?.click()}
+            onClick={() => {
+              if (!user) {
+                openAuthModal('Sign in to upload photos or videos');
+                return;
+              }
+              quickMediaRef.current?.click();
+            }}
             aria-label="Add photo or video"
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#31A24C] hover:bg-[#F0F2F5] dark:hover:bg-[#3A3B3C] sm:hidden"
           >
@@ -85,7 +96,13 @@ export function PostComposer({
         <div className="mt-2.5 hidden grid-cols-3 border-t border-[#E4E6EB] pt-2 dark:border-[#3E4042] sm:grid">
           <button
             type="button"
-            onClick={() => quickMediaRef.current?.click()}
+            onClick={() => {
+              if (!user) {
+                openAuthModal('Sign in to upload photos or videos');
+                return;
+              }
+              quickMediaRef.current?.click();
+            }}
             className="flex items-center justify-center gap-2 rounded-lg py-2 text-[14px] font-semibold text-[#65676B] transition-colors hover:bg-[#F0F2F5] dark:text-[#B0B3B8] dark:hover:bg-[#3A3B3C]"
           >
             <ImageIcon className="h-5 w-5 text-[#45BD62]" />

@@ -2,8 +2,16 @@ import crypto from 'crypto';
 import type { Request, Response, NextFunction } from 'express';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
-import { users } from '../db/schema.ts';
-import { adminAuth } from '../lib/firebase-admin.ts';
+import { adminPermissions, users } from '../db/schema.ts';
+import { supabaseAdmin } from '../lib/supabase-admin.ts';
+import {
+  ADMIN_PERMISSIONS,
+  isAdminPanelRole,
+  isMainAdminRole,
+  ROLE_PRESETS,
+  sanitizePermissionList,
+  type AdminPermission,
+} from './permissions.ts';
 
 const EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
 function getSigningSecret(): string {
@@ -74,6 +82,9 @@ export type DbUser = typeof users.$inferSelect;
 
 export interface AuthRequest extends Request {
   currentUser?: DbUser;
+  currentPermissions?: AdminPermission[];
+  isMainAdmin?: boolean;
+  currentRoleLabel?: string;
 }
 
 function slugifyUsername(base: string): string {
@@ -96,7 +107,7 @@ export async function generateUniqueUsername(seed: string): Promise<string> {
   return `${base}_${crypto.randomBytes(3).toString('hex')}`;
 }
 
-export async function upsertFirebaseUser(params: {
+export async function upsertSupabaseUser(params: {
   uid: string;
   email: string;
   name?: string;
@@ -157,7 +168,7 @@ export async function upsertFirebaseUser(params: {
       lastName,
       avatarUrl: params.picture || '',
       emailVerified: Boolean(params.emailVerified),
-      role: isInitialAdmin ? 'admin' : 'user',
+      role: isInitialAdmin ? 'super_admin' : 'user',
       status: 'active',
     })
     .onConflictDoUpdate({
@@ -183,15 +194,31 @@ export async function verifyTokenAndLoadUser(token: string): Promise<DbUser | nu
     return rows[0];
   }
 
+  if (!supabaseAdmin) return null;
+
   try {
-    const decoded = await adminAuth.verifyIdToken(token);
-    if (!decoded.uid) return null;
-    return await upsertFirebaseUser({
-      uid: decoded.uid,
-      email: decoded.email || `${decoded.uid}@users.kith.local`,
-      name: typeof decoded.name === 'string' ? decoded.name : undefined,
-      picture: typeof decoded.picture === 'string' ? decoded.picture : undefined,
-      emailVerified: Boolean(decoded.email_verified),
+    const { data, error } = await supabaseAdmin.auth.getUser(token);
+    if (error || !data.user) return null;
+    const sbUser = data.user;
+    const meta = (sbUser.user_metadata || {}) as Record<string, unknown>;
+    const fullName =
+      typeof meta.full_name === 'string'
+        ? meta.full_name
+        : typeof meta.name === 'string'
+          ? meta.name
+          : undefined;
+    const picture =
+      typeof meta.avatar_url === 'string'
+        ? meta.avatar_url
+        : typeof meta.picture === 'string'
+          ? meta.picture
+          : undefined;
+    return await upsertSupabaseUser({
+      uid: sbUser.id,
+      email: sbUser.email || `${sbUser.id}@users.kith.local`,
+      name: fullName,
+      picture,
+      emailVerified: Boolean(sbUser.email_confirmed_at),
     });
   } catch {
     return null;
@@ -230,13 +257,106 @@ export async function optionalAuth(req: AuthRequest, _res: Response, next: NextF
   next();
 }
 
-export function requireAdmin(req: AuthRequest, res: Response, next: NextFunction) {
+export async function loadUserPermissions(user: DbUser): Promise<{
+  isMainAdmin: boolean;
+  permissions: AdminPermission[];
+  roleLabel: string;
+}> {
+  if (isMainAdminRole(user.role)) {
+    return {
+      isMainAdmin: true,
+      permissions: [...ADMIN_PERMISSIONS],
+      roleLabel: 'Main Admin',
+    };
+  }
+  if (!isAdminPanelRole(user.role)) {
+    return {
+      isMainAdmin: false,
+      permissions: [],
+      roleLabel: 'Member',
+    };
+  }
+  try {
+    const rows = await db
+      .select()
+      .from(adminPermissions)
+      .where(eq(adminPermissions.userId, user.id))
+      .limit(1);
+    if (rows.length > 0) {
+      let parsed: unknown = [];
+      try {
+        parsed = JSON.parse(rows[0].permissionsJson || '[]');
+      } catch {
+        parsed = [];
+      }
+      return {
+        isMainAdmin: false,
+        permissions: sanitizePermissionList(parsed),
+        roleLabel: rows[0].roleLabel || (user.role === 'admin' ? 'Full Admin' : 'Moderator'),
+      };
+    }
+  } catch {
+    // Fallback to role preset if table lookup fails
+  }
+  if (user.role === 'admin') {
+    return {
+      isMainAdmin: false,
+      permissions: [...ROLE_PRESETS.full_admin.permissions],
+      roleLabel: 'Full Admin',
+    };
+  }
+  return {
+    isMainAdmin: false,
+    permissions: [...ROLE_PRESETS.content_moderator.permissions],
+    roleLabel: 'Content Moderator',
+  };
+}
+
+export async function requireAdmin(req: AuthRequest, res: Response, next: NextFunction) {
   if (!req.currentUser) {
     return res.status(401).json({ error: 'Authentication required' });
   }
-  if (req.currentUser.role !== 'admin' && req.currentUser.role !== 'moderator') {
+  if (!isAdminPanelRole(req.currentUser.role)) {
     return res.status(403).json({ error: 'Administrator privileges required' });
   }
+  const resolved = await loadUserPermissions(req.currentUser);
+  req.isMainAdmin = resolved.isMainAdmin;
+  req.currentPermissions = resolved.permissions;
+  req.currentRoleLabel = resolved.roleLabel;
+  next();
+}
+
+export function requirePermission(permission: AdminPermission) {
+  return async (req: AuthRequest, res: Response, next: NextFunction) => {
+    if (!req.currentUser) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    if (!isAdminPanelRole(req.currentUser.role)) {
+      return res.status(403).json({ error: 'Administrator privileges required' });
+    }
+    if (!req.currentPermissions || req.isMainAdmin === undefined) {
+      const resolved = await loadUserPermissions(req.currentUser);
+      req.isMainAdmin = resolved.isMainAdmin;
+      req.currentPermissions = resolved.permissions;
+      req.currentRoleLabel = resolved.roleLabel;
+    }
+    if (!req.isMainAdmin && !req.currentPermissions.includes(permission)) {
+      return res.status(403).json({ error: `Missing permission: ${permission}` });
+    }
+    next();
+  };
+}
+
+export async function requireMainAdmin(req: AuthRequest, res: Response, next: NextFunction) {
+  if (!req.currentUser) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+  if (!isMainAdminRole(req.currentUser.role)) {
+    return res.status(403).json({ error: 'Main Admin privileges required' });
+  }
+  req.isMainAdmin = true;
+  req.currentPermissions = [...ADMIN_PERMISSIONS];
+  req.currentRoleLabel = 'Main Admin';
   next();
 }
 
